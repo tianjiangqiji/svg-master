@@ -80,6 +80,18 @@ func (b pixelAgentBridge) changed(targetID string, region *pixel.Rect) {
 	b.emit(agent.Event{Kind: agent.EvPixelUpdate, Pixel: data})
 }
 
+// followGenFPS 把未被用户手动固定的动画帧率同步成左栏生成帧率，并把新快照推给前端。
+func (b pixelAgentBridge) followGenFPS(fps int) {
+	changed, err := b.project.FollowPixelAnimFPS(fps)
+	if err != nil {
+		b.emit(agent.Event{Kind: agent.EvLog, Level: "warn", Text: "展示帧率未跟随生成帧率：" + err.Error()})
+		return
+	}
+	if changed {
+		b.changed("", nil)
+	}
+}
+
 func (b pixelAgentBridge) CanvasInfo() agent.PixelCanvasInfo {
 	doc := b.project.Meta()
 	out := agent.PixelCanvasInfo{

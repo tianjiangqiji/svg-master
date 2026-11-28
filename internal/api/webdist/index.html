@@ -428,7 +428,7 @@
         <div class="rbody">
           <div class="agent-body">
             <label class="fld"><span>最大步数</span>
-              <input id="maxSteps" type="number" min="1" max="200" step="1" />
+              <input id="maxSteps" type="number" min="1" step="1" title="模型轮数上限，不设硬上限；超过后由超时与上下文压缩兜底" />
             </label>
             <label class="fld"><span>无响应超时（秒）</span>
               <input id="timeoutSec" type="number" min="-1" max="3600" step="30" />

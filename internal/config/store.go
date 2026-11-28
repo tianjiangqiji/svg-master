@@ -282,6 +282,10 @@ func Normalize(in Settings, prev Settings) (Settings, error) {
 	default:
 		out.Thinking = "off"
 	}
+	// 旧版默认 80 轮迁移到新默认 200：只在用户从未改过（仍等于旧默认）时替换。
+	if out.Agent.MaxSteps == LegacyMaxSteps80 {
+		out.Agent.MaxSteps = DefaultMaxSteps
+	}
 	out.Agent.MaxSteps = NormalizeMaxSteps(out.Agent.MaxSteps)
 	if out.Agent.CompressAt <= 0 || out.Agent.CompressAt > 95 {
 		out.Agent.CompressAt = 75

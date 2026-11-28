@@ -1789,6 +1789,12 @@
     return {
       setProject, layout, onKey, paste, flush, requestWithRevision, mutate, quantize, checkDimensions,
       stopPlayback,
+      // 左栏生成帧率变化时，未被用户手动固定的展示帧率跟着走；follow 标记让它不算手动设定。
+      followGenFps(fps) {
+        const anim = project?.pixel?.anim;
+        if (!anim || anim.fpsUserSet || !Number.isInteger(fps) || fps < 1 || fps > 30 || anim.fps === fps) return Promise.resolve(false);
+        return mutate('/api/pixel/frames', { action: 'fps', fps, follow: true });
+      },
       get isAnimatedNow() { return isAnimated(); },
       get hasEditableBoard() { return hasBoard() && ownsEdits(); },
       // GIF 开关联动：保证工程处于动画形态（无工程返回 false，由调用方决定建板）。

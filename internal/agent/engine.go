@@ -279,8 +279,6 @@ func (e *Engine) run(ctx context.Context, t Task) (Stats, error) {
 		if extra := strings.TrimSpace(t.System); extra != "" {
 			system += "\n\n" + extra
 		}
-		// 左栏生成帧率随提示词下发，模型据此安排帧数与节奏。
-		system += "\n\n" + playbackNote(e.deps.Settings, true)
 		assets, err := e.pixelAssetMessage(pixelInput)
 		if err != nil {
 			e.saveHistory(t.History)
@@ -300,6 +298,9 @@ func (e *Engine) run(ctx context.Context, t Task) (Stats, error) {
 			e.saveHistory(t.History)
 			return Stats{}, errors.New("主图、参考图和画布快照总大小超出模型请求预算，请缩小或减少图片")
 		}
+		// 左栏生成帧率随本轮用户消息下发（不进 system）：system 在整个会话内保持不变，
+		// 拖动帧率滑块不会打掉 system + 历史的提示缓存。
+		user.Blocks = append(user.Blocks, llm.Block{Type: llm.BlockText, Text: playbackNote(e.deps.Settings, true)})
 		msgs = []llm.Message{user}
 	} else {
 		system = buildSystemPrompt(canvas)
@@ -317,9 +318,9 @@ func (e *Engine) run(ctx context.Context, t Task) (Stats, error) {
 		if e.deps.ContextClearedAt > 0 && e.deps.LayerTools {
 			system += "\n\n" + contextClearedNote()
 		}
-		// 生成帧率同样对 SVG 动图可见：它决定 <animate> 的 dur 取值。
-		system += "\n\n" + playbackNote(e.deps.Settings, false)
+		// 生成帧率同样对 SVG 动图可见（它决定 <animate> 的 dur 取值），放在本轮用户消息末尾。
 		msgs = buildInitialMessages(t)
+		msgs[0].Blocks = append(msgs[0].Blocks, llm.Block{Type: llm.BlockText, Text: playbackNote(e.deps.Settings, false)})
 	}
 	// 连续对话：把上一轮结束时的完整历史拼在本次输入之前（浅拷贝，运行期只 append）。
 	if len(t.History) > 0 {

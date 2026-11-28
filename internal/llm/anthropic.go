@@ -55,6 +55,10 @@ type anthropicToolOut struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
 	InputSchema json.RawMessage `json:"input_schema"`
+	// 工具列表是提示前缀的第一段，最后一个工具上打断点，system/消息变化时不丢工具缓存。
+	CacheControl *struct {
+		Type string `json:"type"`
+	} `json:"cache_control,omitempty"`
 }
 
 type anthropicRequestOut struct {
@@ -99,6 +103,12 @@ func (c *anthropicClient) buildBody(req Request) ([]byte, error) {
 			Description: t.Description,
 			InputSchema: normalizeSchema(t.Parameters),
 		})
+	}
+	// 工具列表整体打一个断点：tools → system → messages 三段前缀各自独立缓存。
+	if n := len(out.Tools); n > 0 {
+		out.Tools[n-1].CacheControl = &struct {
+			Type string `json:"type"`
+		}{Type: "ephemeral"}
 	}
 	// 标记最新 user/tool_result 边界，下一轮保留前缀时可复用完整历史。
 	for i := len(out.Messages) - 1; i >= 0; i-- {

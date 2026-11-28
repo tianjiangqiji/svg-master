@@ -692,7 +692,7 @@
     if (!st) return;
     renderThinkingOptions();
     setSelValue('thinkingSel', st.thinking || 'off');
-    $('maxSteps').value = st.agent?.maxSteps || 80;
+    $('maxSteps').value = st.agent?.maxSteps || 200;
     $('timeoutSec').value = st.agent?.timeoutSec || 600;
     $('autoValidate').checked = !!st.agent?.autoValidate;
     $('compressOn').checked = !!st.agent?.compressOn;
@@ -933,7 +933,7 @@
     st.thinking = selValue('thinkingSel') || st.thinking;
     st.fastMode = $('fastMode').checked;
     if (st.agent) {
-      st.agent.maxSteps = clamp(parseInt($('maxSteps').value, 10) || st.agent.maxSteps || 80, 1, 200);
+      st.agent.maxSteps = Math.max(1, parseInt($('maxSteps').value, 10) || st.agent.maxSteps || 200);
       st.agent.timeoutSec = normalizeTimeoutSec($('timeoutSec').value);
       st.agent.autoValidate = $('autoValidate').checked;
       st.agent.compressOn = $('compressOn').checked;
@@ -962,7 +962,7 @@
   }
   $('maxSteps').addEventListener('change', () => {
     if (!S.settings) return;
-    S.settings.agent.maxSteps = clamp(parseInt($('maxSteps').value, 10) || 80, 1, 200);
+    S.settings.agent.maxSteps = Math.max(1, parseInt($('maxSteps').value, 10) || 200);
     $('maxSteps').value = S.settings.agent.maxSteps;
     persist();
   });
@@ -1017,7 +1017,11 @@
     const st = S.settings;
     if (!st) return;
     st.agent = st.agent || {};
-    if (key === 'maxFps') st.agent.maxFps = clamp(value, 1, 30);
+    if (key === 'maxFps') {
+      st.agent.maxFps = clamp(value, 1, 30);
+      // 像素动图：用户没在时间轴手动固定展示帧率时，工程帧率跟着生成帧率走，模型读到的就是同一个值。
+      pixel?.followGenFps?.(st.agent.maxFps);
+    }
     paintAnimSettingLabels();
     persist();
   }
@@ -1663,17 +1667,28 @@
     return frag;
   }
 
+  // 新段入列前：更早的可折叠段（思维链 / 工具卡片）自动收起，右栏默认只展开最下面一张。
+  // 用户手动展开过的段（userFold）保留用户的选择。
+  function collapseOlderCards() {
+    S.flow.forEach((seg) => {
+      const meta = ROLE_META[seg.role];
+      if (meta && meta.foldable && !seg.userFold && !seg.folded) seg.folded = true;
+    });
+  }
   function pushFlow(role, chunk) {
     if (!chunk) return;
     const last = S.flow[S.flow.length - 1];
     if (last && last.role === role && role !== 'tool') last.text += chunk;
-    else S.flow.push({ role, text: chunk, folded: role === 'think' ? false : undefined });
+    else {
+      collapseOlderCards();
+      S.flow.push({ role, text: chunk, folded: role === 'think' ? false : undefined });
+    }
     scheduleFlow();
   }
-  // 生成结束后调用：把所有思维链段自动折叠（点头部可再展开）
+  // 生成结束后调用：把还没收起的思维链段自动折叠（点头部可再展开；用户手动展开过的不动）
   function foldThinking() {
     let n = 0;
-    S.flow.forEach((seg) => { if (seg.role === 'think' && !seg.folded) { seg.folded = true; n++; } });
+    S.flow.forEach((seg) => { if (seg.role === 'think' && !seg.folded && !seg.userFold) { seg.folded = true; n++; } });
     if (n) scheduleFlow();
     return n;
   }
@@ -1699,6 +1714,21 @@
     const st = seg.status || 'ok';
     const text = st === 'run' ? '运行中' : st === 'fail' ? '失败' : '完成';
     return el('span', 'fh-badge ' + st, text);
+  }
+
+  function setSegFold(seg, folded) {
+    seg.userFold = true;
+    seg.folded = folded;
+    renderFlow(true); // 折叠态变了：整块重排
+  }
+  // 同步已有节点的折叠态（追加新段时更早的段被自动收起，只切 class 不重建）
+  function syncSegFold(node, seg) {
+    if (node.classList.contains('folded') === !!seg.folded) return;
+    node.classList.toggle('folded', !!seg.folded);
+    const f = node.querySelector(':scope > .fseg-head .fh-fold');
+    if (f) { f.textContent = seg.folded ? '▸' : '▾'; f.title = seg.folded ? '展开' : '折叠'; }
+    const head = node.querySelector(':scope > .fseg-head');
+    if (head) head.title = seg.folded ? '展开' : '折叠';
   }
 
   // 造一段（思维链 / 正文 / 错误）。展开态思维链自带限高滚动条，位置记在 seg 上。
@@ -1729,16 +1759,14 @@
       f.title = seg.folded ? '展开' : '折叠';
       f.addEventListener('click', (e) => {
         e.stopPropagation();
-        seg.folded = !seg.folded;
-        renderFlow(true); // 折叠态变了：必须整块重排
+        setSegFold(seg, !seg.folded);
       });
       head.appendChild(f);
+      // 点头部也能切换；用户点过之后这段的展开态就归用户管，不再被自动收起
+      head.addEventListener('click', () => setSegFold(seg, !seg.folded));
+      head.title = seg.folded ? '展开' : '折叠';
     }
     wrap.appendChild(head);
-    if (meta.foldable && seg.folded) {
-      head.addEventListener('click', () => { seg.folded = false; renderFlow(true); });
-      head.title = '展开';
-    }
     const pre = el('div', 'fseg-body md');
     fillSegBody(pre, seg);
     // 记下用户是否把这条思维链滚到了底部：只有贴底才继续跟随
@@ -1769,11 +1797,27 @@
     }
 
     const last = S.flow[S.flow.length - 1];
+    const domCount = box.querySelectorAll(':scope > .fseg').length;
     const canPatch = !force
       && flowRS.count === S.flow.length
       && flowRS.lastFolded === last.folded
-      && box.querySelectorAll(':scope > .fseg').length === S.flow.length;
-    if (canPatch) {
+      && domCount === S.flow.length;
+    // 纯追加（新段入列、旧段只可能被收起）：只建新节点，旧节点原地切折叠态，
+    // 不再整块重建——200 轮 + 几十张工具卡片时整块重排会明显卡顿。
+    const canAppend = !force
+      && flowRS.count > 0
+      && flowRS.count < S.flow.length
+      && domCount === flowRS.count
+      && !box.querySelector(':scope > .flow-empty');
+    if (canAppend) {
+      const frag = document.createDocumentFragment();
+      box.querySelectorAll(':scope > .fseg').forEach((node) => {
+        const seg = S.flow[Number(node.dataset.i)];
+        if (seg) syncSegFold(node, seg);
+      });
+      for (let i = flowRS.count; i < S.flow.length; i += 1) frag.appendChild(flowSegNode(S.flow[i], i));
+      box.appendChild(frag);
+    } else if (canPatch) {
       // 增量：原地换掉最后一段的正文，其余段不动，滚动位置天然保住
       const node = box.querySelector(':scope > .fseg:last-child');
       if (node) {
@@ -1887,7 +1931,9 @@
     const max = st.contextMax || 0;
     const pct = max > 0 ? clamp((used / max) * 100, 0, 100) : 0;
     $('usagePct').textContent = pct.toFixed(0) + '%';
-    $('usageBar').style.width = pct + '%';
+    // 进度条按指数上升：低占用时几乎不动，越接近压缩阈值涨得越快，视觉上一眼看出「快满了」。
+    // 数字与颜色仍按真实占用算，条只是显示曲线。
+    $('usageBar').style.width = (Math.pow(pct / 100, 2.2) * 100).toFixed(1) + '%';
     $('usageBar').style.background = pct >= 90 ? 'var(--err)' : pct >= 70 ? 'var(--warn)' : 'var(--ok)';
     $('usageUsed').textContent = `${fmtNum(used)} / ${fmtNum(max)}`;
     $('usageBlocks').textContent = String(st.blocks || 0);
@@ -1923,7 +1969,12 @@
     }
     return null;
   }
+  // 上下文压缩相关工具（compress / decompress / search_context / acp_status）是模型自动维护
+  // 上下文用的，一跑起来会反复出现；右栏只显示创作相关的卡片，这些只记进「日志流」。
+  const QUIET_TOOLS = new Set(['compress', 'decompress', 'search_context', 'acp_status']);
   function toolStart(ev) {
+    if (QUIET_TOOLS.has(ev.tool)) { addLog('TOOL', `▶ ${ev.tool} ${argsSummary(ev.args)}`); return; }
+    collapseOlderCards();
     S.flow.push({
       role: 'tool',
       tool: ev.tool || 'tool',
@@ -1939,6 +1990,10 @@
   function toolEnd(ev) {
     const failed = !!(ev.error && ev.error.length);
     let seg = findToolSeg(ev);
+    if (!seg && QUIET_TOOLS.has(ev.tool)) {
+      addLog('TOOL', `■ ${ev.tool} ${failed ? '失败：' + ev.error : '完成'}`);
+      return;
+    }
     if (!seg) {
       // 没收到 tool_start（断线重连、事件被裁掉）时补一张卡片，别把结果丢掉
       seg = { role: 'tool', tool: ev.tool || 'tool', callId: ev.callId || '', status: 'run', args: '', text: '', folded: false };

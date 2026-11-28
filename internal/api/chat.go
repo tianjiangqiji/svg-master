@@ -282,6 +282,11 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	})
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush() // 注册后立即发送响应头，停止不必等模型产生首条事件。
+	// 像素动图：用户没在时间轴手动固定展示帧率时，工程帧率跟随左栏生成帧率，
+	// 否则 pixel_anim_info 会把工程里的旧值读给模型，与系统提示里的生成帧率打架。
+	if pixelRun != nil {
+		pixelRun.followGenFPS(config.NormalizePlayback(agentSettings).MaxFPS)
+	}
 	history := proj.History()
 
 	// SSE 心跳：15s 一次注释行，防止中间层断连

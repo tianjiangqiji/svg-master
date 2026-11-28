@@ -117,6 +117,40 @@ func TestPixelCompositeCacheReturnsIndependentImages(t *testing.T) {
 	}
 }
 
+func TestPixelAnimationFPSFollowsGenerationUntilUserSetsIt(t *testing.T) {
+	p, err := CreatePixel(t.TempDir(), "animation", KindUser, 8, 8, PixelModeAnim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 未手动设定：跟随生成帧率；相同值不重复提交。
+	if changed, err := p.FollowPixelAnimFPS(14); err != nil || !changed {
+		t.Fatalf("follow failed: changed=%v err=%v", changed, err)
+	}
+	if changed, err := p.FollowPixelAnimFPS(14); err != nil || changed {
+		t.Fatalf("same fps should not change: changed=%v err=%v", changed, err)
+	}
+	if got := p.Meta().Pixel.Anim.FPS; got != 14 || p.Meta().Pixel.Anim.FPSUserSet {
+		t.Fatalf("expected following 14fps, got %+v", p.Meta().Pixel.Anim)
+	}
+	// 左栏带动的同步（follow=true）不算手动设定。
+	if _, err := p.PixelFrameOperation(PixelFrameOp{Action: "fps", FPS: new(20), Follow: true}, false); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := p.FollowPixelAnimFPS(16); err != nil || !changed {
+		t.Fatalf("follow after sync failed: changed=%v err=%v", changed, err)
+	}
+	// 用户在时间轴手动设定后固定，不再跟随。
+	if _, err := p.PixelFrameOperation(PixelFrameOp{Action: "fps", FPS: new(12)}, false); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := p.FollowPixelAnimFPS(24); err != nil || changed {
+		t.Fatalf("user-set fps must stay: changed=%v err=%v", changed, err)
+	}
+	if got := p.Meta().Pixel.Anim.FPS; got != 12 {
+		t.Fatalf("user-set fps overwritten: %d", got)
+	}
+}
+
 func TestPixelAnimationFramesPersistAndFollowLock(t *testing.T) {
 	p, err := CreatePixel(t.TempDir(), "animation", KindUser, 8, 8, PixelModeAnim)
 	if err != nil {

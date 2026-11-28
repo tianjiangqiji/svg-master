@@ -41,7 +41,9 @@ type PixelFrame struct {
 }
 
 type PixelAnimMeta struct {
-	FPS           int          `json:"fps"`
+	FPS int `json:"fps"`
+	// FPSUserSet 记录用户是否在时间轴手动设定过展示帧率；为 false 时帧率跟随左栏生成帧率。
+	FPSUserSet    bool         `json:"fpsUserSet,omitempty"`
 	Loop          bool         `json:"loop"`
 	ActiveFrameID string       `json:"activeFrameId"`
 	Frames        []PixelFrame `json:"frames"`
@@ -56,6 +58,7 @@ type PixelFrameOp struct {
 	Mode          string   `json:"mode,omitempty"`
 	Index         *int     `json:"index,omitempty"`
 	FPS           *int     `json:"fps,omitempty"`
+	Follow        bool     `json:"follow,omitempty"` // 由左栏生成帧率带动的同步，不算用户手动设定
 	DelayMult     *int     `json:"delayMult,omitempty"`
 	Visible       *bool    `json:"visible,omitempty"`
 	Locked        *bool    `json:"locked,omitempty"`
@@ -106,6 +109,26 @@ func checkPixelLayerCapacity(w, h, count int) error {
 	return fmt.Errorf("像素工程最多支持 %d 个图层", limit)
 }
 
+// FollowPixelAnimFPS 让动画帧率跟随左栏生成帧率：用户在时间轴手动设定过（FPSUserSet）或已一致时不改。
+// 返回是否发生了修改。
+func (p *Project) FollowPixelAnimFPS(fps int) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	f := p.clonePixelFileLocked()
+	if f.Pixel == nil || f.Pixel.Anim == nil {
+		return false, nil
+	}
+	anim := f.Pixel.Anim
+	if fps < 1 || fps > 30 || anim.FPSUserSet || anim.FPS == fps {
+		return false, nil
+	}
+	anim.FPS = fps
+	if err := p.commitPixelLocked(f, nil); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func clonePixelAnim(anim *PixelAnimMeta) *PixelAnimMeta {
 	if anim == nil {
 		return nil
@@ -125,7 +148,7 @@ func samePixelAnimation(a, b *PixelAnimMeta) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return a.FPS == b.FPS && a.Loop == b.Loop && a.ActiveFrameID == b.ActiveFrameID &&
+	return a.FPS == b.FPS && a.FPSUserSet == b.FPSUserSet && a.Loop == b.Loop && a.ActiveFrameID == b.ActiveFrameID &&
 		slices.EqualFunc(a.Frames, b.Frames, func(x, y PixelFrame) bool {
 			// The immutable raster filename also determines its coverage metadata.
 			x.PixelRegion, y.PixelRegion = nil, nil
@@ -434,6 +457,7 @@ func (p *Project) PixelFrameOperation(op PixelFrameOp, ai bool) (PixelFrame, err
 				return PixelFrame{}, errors.New("帧率必须在 1 到 30 之间")
 			}
 			anim.FPS = *op.FPS
+			anim.FPSUserSet = !op.Follow
 		} else {
 			if op.Loop == nil {
 				return PixelFrame{}, errors.New("缺少循环播放设置")

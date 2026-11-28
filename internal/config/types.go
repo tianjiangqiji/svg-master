@@ -63,15 +63,16 @@ func NormalizeTimeoutSec(sec int) int {
 	return DefaultTimeoutSec
 }
 
-// Agent 默认与上限：多图层模式按图层逐步改，轮数上限要比一次成图宽松得多。
+// Agent 默认轮数：多图层模式按图层逐步改，配合自动压缩，轮数上限要比一次成图宽松得多。
+// 轮数不设硬上限：真正的保护是超时（TimeoutSec）与上下文压缩，用户想跑多少轮就设多少轮。
 const (
-	DefaultMaxSteps = 80
-	MaxStepsLimit   = 200
+	DefaultMaxSteps  = 200
+	LegacyMaxSteps80 = 80 // 旧版默认值，载入设置时迁移到新默认
 )
 
-// NormalizeMaxSteps 把步数上限归一到合法区间。
+// NormalizeMaxSteps 把步数上限归一到合法区间：非法（<= 0）回退默认值，否则原样保留。
 func NormalizeMaxSteps(n int) int {
-	if n <= 0 || n > MaxStepsLimit {
+	if n <= 0 {
 		return DefaultMaxSteps
 	}
 	return n
