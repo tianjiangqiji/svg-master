@@ -381,7 +381,7 @@
     const next = engine === 'pixel' && pixel ? 'pixel' : 'svg';
     if (next !== workspace) {
       if (isPixel()) pixel.stopPlayback();
-      workspacePrompts[workspace] = stripGifPrompt($('prompt').value);
+      workspacePrompts[workspace] = $('prompt').value;
       workspace = next;
       setPrompt(workspacePrompts[next] || '');
     }
@@ -495,7 +495,7 @@
       loadPromptDrafts();
       showWorkspace(S.settings?.workspace);
       // 同一工作区启动时 showWorkspace 不会走切换分支：补回 settings 里保存的草稿。
-      if (stripGifPrompt($('prompt').value) === '' && workspacePrompts[workspace]) {
+      if ($('prompt').value === '' && workspacePrompts[workspace]) {
         setPrompt(workspacePrompts[workspace]);
       }
       S.protocols = st.protocols || [];
@@ -516,7 +516,7 @@
       if (S.genMode === 'pixel' && workspace !== 'pixel' && pixel) showWorkspace('pixel');
       else if (S.genMode !== 'pixel' && workspace === 'pixel') showWorkspace('svg');
       // 提示词为空时回落到演示主题；「清空全部」也会回到这里。
-      if (!isPixel() && stripGifPrompt($('prompt').value) === '') setPrompt(S.defaultPrompt);
+      if (!isPixel() && $('prompt').value === '') setPrompt(S.defaultPrompt);
       renderPromptCats();
       renderPromptGrid();
       renderFlow();
@@ -1572,6 +1572,13 @@
     frag.appendChild(n);
     return n;
   }
+  // 模型偶尔会模仿上下文里 <acp tokens="…" type="text">mNNNNN</acp> 的引用前缀，
+  // 把自己回复也以它开头。这些标记不是正文：展示前统一剥掉，只留正常回复。
+  const ACP_ARTIFACT_RE = /<acp\b[^>]*>m\d{1,6}<\/acp>/gi;
+  function stripAcpArtifacts(text) {
+    if (text == null) return '';
+    return String(text).replace(ACP_ARTIFACT_RE, '');
+  }
   function renderMarkdown(src) {
     const frag = document.createDocumentFragment();
     const text0 = String(src == null ? '' : src).replace(/\r\n?/g, '\n');
@@ -1694,7 +1701,7 @@
   }
   // 模型输出的渲染状态。流式期间只重画最后一段：整块重建会把滚动位置打回顶部，
   // 这正是「自动滚动失灵、手动滚动被拽回」的根因。
-  const flowRS = { count: -1, lastFolded: undefined };
+  const flowRS = { count: -1, viewCount: 0, lastFolded: undefined };
 
   // 距底部 tol 像素内算「贴底」——只有贴底时才跟随新内容
   function nearBottom(sc, tol) {
@@ -1702,11 +1709,24 @@
     return sc.scrollHeight - sc.scrollTop - sc.clientHeight <= (tol == null ? 24 : tol);
   }
 
+  // 一段「实际能看见」的文本：回复段要剥掉 ACP 引用残留，工具/错误段是原始文本。
+  function segVisibleText(seg) {
+    if (!seg) return '';
+    if (seg.role === 'err' || seg.role === 'tool') return seg.text || '';
+    return stripAcpArtifacts(seg.text);
+  }
+  // 剥完之后什么都没有的回复段不该占一张卡：只留头部「回复 46 字」、正文全空的空壳，
+  // 正是隐藏 ACP 输出后没有普通输出的那种情况。
+  function segVisible(seg) {
+    if (!seg) return false;
+    if (seg.role === 'tool') return true; // 工具卡自身带名字与状态，正文空也照显示
+    return segVisibleText(seg).trim() !== '';
+  }
   function fillSegBody(pre, seg) {
     // 错误与工具输出是原始文本（日志、JSON 片段），不走 Markdown，免得吃掉缩进
     if (seg.role === 'err' || seg.role === 'tool') { pre.textContent = seg.text || ''; return; }
     pre.innerHTML = '';
-    pre.appendChild(renderMarkdown(seg.text));
+    pre.appendChild(renderMarkdown(segVisibleText(seg)));
   }
 
   // 工具卡片右侧的状态徽标：运行中 / 完成 / 失败
@@ -1749,10 +1769,11 @@
       if (seg.args) label.appendChild(el('span', 'fh-args', seg.args));
       head.appendChild(label);
       head.appendChild(toolBadge(seg));
-      head.title = seg.args || seg.tool || '';
+      head.title = seg.note || seg.args || seg.tool || '';
     } else {
       head.appendChild(el('span', 'fh-label', meta.label));
-      if (seg.text.length > 40) head.appendChild(el('span', 'fh-cnt', seg.text.length + ' 字'));
+      const cntLen = segVisibleText(seg).length;
+      if (cntLen > 40) head.appendChild(el('span', 'fh-cnt', cntLen + ' 字'));
     }
     if (meta.foldable) {
       const f = el('span', 'fh-fold', seg.folded ? '▸' : '▾');
@@ -1767,6 +1788,9 @@
       head.title = seg.folded ? '展开' : '折叠';
     }
     wrap.appendChild(head);
+    // note：模型对这一笔「在画什么」的一句话说明，单独一行显示；
+    // 它不进参数摘要，也不进正文，所以不会再把工具名挤成「p...」。
+    if (isTool && seg.note) wrap.appendChild(el('div', 'fseg-note', seg.note));
     const pre = el('div', 'fseg-body md');
     fillSegBody(pre, seg);
     // 记下用户是否把这条思维链滚到了底部：只有贴底才继续跟随
@@ -1787,10 +1811,15 @@
     const wasNear = nearBottom(sc);
     const prevTop = sc ? sc.scrollTop : 0;
 
-    if (!S.flow.length) {
+    // 只渲染「实际有内容」的段：剥掉 ACP 引用残留后一片空白的回复段不进 DOM，
+    // 否则隐藏了 ACP 输出却没检查后面还有没有普通输出，就会留下一张空壳卡片。
+    const view = [];
+    S.flow.forEach((seg, i) => { if (segVisible(seg)) view.push(i); });
+    if (!view.length) {
       box.innerHTML = '';
       box.appendChild(el('div', 'flow-empty', '（尚无输出）'));
       flowRS.count = 0;
+      flowRS.viewCount = 0;
       const m0 = $('rawMeta');
       if (m0) m0.textContent = '0 字';
       return;
@@ -1798,16 +1827,28 @@
 
     const last = S.flow[S.flow.length - 1];
     const domCount = box.querySelectorAll(':scope > .fseg').length;
+    // 上次渲染覆盖的那段前缀里，可见段数量没变过，才允许纯追加（旧节点原地不动）
+    let seenBefore = 0;
+    view.forEach((i) => { if (i < flowRS.count) seenBefore += 1; });
     const canPatch = !force
       && flowRS.count === S.flow.length
       && flowRS.lastFolded === last.folded
-      && domCount === S.flow.length;
+      && domCount === view.length
+      && view[view.length - 1] === S.flow.length - 1;
     // 纯追加（新段入列、旧段只可能被收起）：只建新节点，旧节点原地切折叠态，
     // 不再整块重建——200 轮 + 几十张工具卡片时整块重排会明显卡顿。
     const canAppend = !force
       && flowRS.count > 0
       && flowRS.count < S.flow.length
-      && domCount === flowRS.count
+      && domCount === flowRS.viewCount
+      && seenBefore === flowRS.viewCount
+      && view.length > flowRS.viewCount
+      && !box.querySelector(':scope > .flow-empty');
+    // 可见段没变（比如最后一段仍是被剥空的回复）：只更新计数，不重排
+    const canIdle = !force
+      && domCount === view.length
+      && flowRS.viewCount === view.length
+      && seenBefore === flowRS.viewCount
       && !box.querySelector(':scope > .flow-empty');
     if (canAppend) {
       const frag = document.createDocumentFragment();
@@ -1815,7 +1856,9 @@
         const seg = S.flow[Number(node.dataset.i)];
         if (seg) syncSegFold(node, seg);
       });
-      for (let i = flowRS.count; i < S.flow.length; i += 1) frag.appendChild(flowSegNode(S.flow[i], i));
+      for (let k = flowRS.viewCount; k < view.length; k += 1) {
+        frag.appendChild(flowSegNode(S.flow[view[k]], view[k]));
+      }
       box.appendChild(frag);
     } else if (canPatch) {
       // 增量：原地换掉最后一段的正文，其余段不动，滚动位置天然保住
@@ -1836,12 +1879,13 @@
         }
         if (head && last.role !== 'tool') {
           let cnt = head.querySelector('.fh-cnt');
-          if (last.text.length > 40) {
+          const cntLen = segVisibleText(last).length;
+          if (cntLen > 40) {
             if (!cnt) {
               cnt = el('span', 'fh-cnt', '');
               head.insertBefore(cnt, head.querySelector('.fh-fold'));
             }
-            cnt.textContent = last.text.length + ' 字';
+            cnt.textContent = cntLen + ' 字';
           } else if (cnt) {
             cnt.remove();
           }
@@ -1852,10 +1896,16 @@
           else if (last._bodyTop) pre.scrollTop = last._bodyTop;
         }
       }
+    } else if (canIdle) {
+      // 可见段没变（最后一段仍是被剥空的回复，或只是折叠态变了）：只同步折叠态，不重建 DOM
+      box.querySelectorAll(':scope > .fseg').forEach((node) => {
+        const seg = S.flow[Number(node.dataset.i)];
+        if (seg) syncSegFold(node, seg);
+      });
     } else {
       box.innerHTML = '';
       const frag = document.createDocumentFragment();
-      S.flow.forEach((seg, i) => frag.appendChild(flowSegNode(seg, i)));
+      view.forEach((i) => frag.appendChild(flowSegNode(S.flow[i], i)));
       box.appendChild(frag);
       // 挂载后恢复各思维链自己的滚动位置（挂载前写 scrollTop 是空操作）
       box.querySelectorAll(':scope > .fseg-think:not(.folded) > .fseg-body').forEach((b) => {
@@ -1865,11 +1915,12 @@
     }
 
     flowRS.count = S.flow.length;
+    flowRS.viewCount = view.length;
     flowRS.lastFolded = last.folded;
 
     const m = $('rawMeta');
     if (m) {
-      const n = S.rawText.length + S.thinkText.length + S.errText.length;
+      const n = stripAcpArtifacts(S.rawText).length + S.thinkText.length + S.errText.length;
       m.textContent = `${S.flow.length} 段 · ${n} 字`;
     }
 
@@ -1943,15 +1994,36 @@
   }
 
   // ── 工具调用卡片（右栏模型输出里的一段：名字 + 参数 + 状态 + 结果） ──
+  // 参数摘要剔掉 note 与正文级大字段：note 单独成块显示，svg / ops / rows / pixels
+  // 挤在头部只会把工具名压成「p...」，对读的人没有任何信息量。
+  const ARGS_SUMMARY_DROP = ['note', 'svg', 'ops', 'rows', 'pixels', 'data'];
   function argsSummary(args) {
     if (args == null) return '';
     let s;
     if (typeof args === 'string') s = args;
     else {
-      try { s = JSON.stringify(args); } catch { s = String(args); }
+      try {
+        const o = {};
+        Object.keys(args).forEach((k) => {
+          if (ARGS_SUMMARY_DROP.indexOf(k) >= 0) return;
+          o[k] = args[k];
+        });
+        s = JSON.stringify(o);
+      } catch { s = String(args); }
     }
+    if (s === '{}' || s === '') return '';
     s = s.replace(/\s+/g, ' ');
     return s.length > 110 ? s.slice(0, 110) + '…' : s;
+  }
+  // note 是模型对这一笔「在画什么」的一句话说明：单独成块显示，不混进参数摘要。
+  function noteOf(args) {
+    if (args == null) return '';
+    let o = args;
+    if (typeof args === 'string') {
+      try { o = JSON.parse(args); } catch { return ''; }
+    }
+    if (o && typeof o === 'object' && typeof o.note === 'string') return o.note.trim();
+    return '';
   }
   // 结果正文保留换行（读写文件的回显、命令输出都靠缩进可读），只压掉过长的尾巴
   function resultBody(text) {
@@ -1981,11 +2053,12 @@
       callId: ev.callId || '',
       status: 'run',
       args: argsSummary(ev.args),
+      note: noteOf(ev.args),
       text: '',
       folded: false,
     });
     scheduleFlow();
-    addLog('TOOL', `▶ ${ev.tool || 'tool'} ${argsSummary(ev.args)}`);
+    addLog('TOOL', `▶ ${ev.tool || 'tool'} ${noteOf(ev.args) || argsSummary(ev.args)}`);
   }
   function toolEnd(ev) {
     const failed = !!(ev.error && ev.error.length);
@@ -1996,7 +2069,7 @@
     }
     if (!seg) {
       // 没收到 tool_start（断线重连、事件被裁掉）时补一张卡片，别把结果丢掉
-      seg = { role: 'tool', tool: ev.tool || 'tool', callId: ev.callId || '', status: 'run', args: '', text: '', folded: false };
+      seg = { role: 'tool', tool: ev.tool || 'tool', callId: ev.callId || '', status: 'run', args: '', note: '', text: '', folded: false };
       S.flow.push(seg);
     }
     seg.status = failed ? 'fail' : 'ok';
@@ -2047,7 +2120,7 @@
         if (!t) break;
         S.rawText += t;
         pushFlow('text', t);
-        addLog('TEXT', S.rawText);
+        addLog('TEXT', stripAcpArtifacts(S.rawText));
         break;
       }
       case 'thinking': {
@@ -2055,7 +2128,7 @@
         if (!t) break;
         S.thinkText += t;
         pushFlow('think', t);
-        addLog('THINK', S.thinkText);
+        addLog('THINK', stripAcpArtifacts(S.thinkText));
         break;
       }
       case 'log': {
@@ -2140,52 +2213,24 @@
   function hasSession() { return !!(hasWorkspaceProject() && S.session); }
 
   // ── 创作模式：快速 / 多图层 / 像素 ──────────────────────
-  const GIF_MARKER = '\n\n[GIF 动图 · 固定提示]';
-  const GIF_SUFFIX = GIF_MARKER + '\n请输出可播放的动图：在根 SVG 下使用 <g data-frame="0">、<g data-frame="1"> 等完整帧分组，保持各帧画布与主体位置一致。';
+  // GIF 交付规范走系统提示（见 internal/agent/svg_gif_prompt.go），不再拼进输入框：
+  // 输入框里只有用户自己写的话，开关只决定这一轮带不带动图规范。
   function gifActive() {
-    // gifActive 只描述快速模式的提示词后缀注入；像素模式的 GIF 走像素动图系统提示，
-    // 开关状态共用 agent.gif，显隐与持久化单独判断（见 syncGenSwitch / gifEnabled change）。
+    // 与像素模式同构：开关状态只影响系统提示，显隐与持久化单独判断（见 syncGenSwitch）。
     return S.genMode === 'quick' && !!S.settings?.agent?.gif;
-  }
-  function stripGifPrompt(value) {
-    const text = String(value || '');
-    const index = text.indexOf(GIF_MARKER);
-    return index < 0 ? text : text.slice(0, index).replace(/[ \t]+$/g, '');
   }
   function setPrompt(value) {
     const ta = $('prompt');
     if (!ta) return;
-    const base = stripGifPrompt(value);
-    const next = gifActive() ? base + GIF_SUFFIX : base;
-    ta.value = next;
+    const base = String(value || '');
+    ta.value = base;
     workspacePrompts[workspace] = base;
     // setPrompt 只发生在离散动作（启动、切换、清空、套模板）上，直接落盘；
     // 逐字输入走 input 事件里的防抖写入。
     writePromptStore();
   }
-  $('prompt').addEventListener('beforeinput', (event) => {
-    if (!gifActive()) return;
-    const ta = $('prompt');
-    const marker = ta.value.indexOf(GIF_MARKER);
-    if (marker < 0) return;
-    const start = ta.selectionStart;
-    const end = ta.selectionEnd;
-    if (start === 0 && end === ta.value.length) return;
-    if (end > marker) {
-      event.preventDefault();
-      ta.setSelectionRange(marker, marker);
-    }
-  });
   $('prompt').addEventListener('input', () => {
-    const ta = $('prompt');
-    const base = stripGifPrompt(ta.value);
-    const next = gifActive() ? base + GIF_SUFFIX : base;
-    if (next !== ta.value) {
-      const position = Math.min(ta.selectionStart, base.length);
-      ta.value = next;
-      ta.setSelectionRange(position, position);
-    }
-    workspacePrompts[workspace] = base;
+    workspacePrompts[workspace] = $('prompt').value;
     syncDraftsToSettings();
     persist();
   });
@@ -3632,9 +3677,9 @@
     if (!S.settings) { toast('设置尚未加载', true); return; }
     syncInputsToSettings();
     const rawPrompt = $('prompt').value;
-    // GIF 开关会在输入框末尾挂一段固定后缀；判断「用户到底写了没有」只看后缀之前的部分，
-    // 否则清空后残留的后缀会被当成有效提示词，直接拿一段没有主题的指令去生成。
-    const basePrompt = stripGifPrompt(rawPrompt).trim();
+    // 输入框只放用户自己写的话；GIF 交付规范由服务端拼进系统提示（见 svg_gif_prompt.go），
+    // 这里判断「用户到底写了没有」直接看输入框即可。
+    const basePrompt = rawPrompt.trim();
     let prompt = rawPrompt.trim();
     // GIF 开启时把时间轴状态告知模型：帧数、帧率与当前编辑到的位置。
     if (!pixelRun && gifActive() && S.anim.source === 'frames' && S.anim.frames > 1) {
@@ -3742,7 +3787,7 @@
     if (pixelRun) Object.assign(body, pixel.requestFields(), { pixelDraftMode: pixelMode });
     else Object.assign(body, {
       images: S.images.map((i) => ({ mime: i.mime, data: i.data })),
-      canvas: S.canvas, genMode: S.genMode, multiStep: S.genMode === 'layers',
+      canvas: S.canvas, genMode: S.genMode, multiStep: S.genMode === 'layers', gif: gifActive(),
     });
 
     let rejectedBeforeStream = false;

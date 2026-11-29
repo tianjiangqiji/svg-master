@@ -242,7 +242,8 @@ type AgentSettings struct {
 	// GenMode 生成方式，左栏三级开关的唯一真源：quick / layers / pixel。
 	// 由它派生 MultiStep 与图层工具下发；见 GenMode* 常量。
 	GenMode string `json:"genMode"`
-	// GIF 在 quick 模式注入动图提示词后缀，在 pixel 模式注入动图系统提示；layers 归一时清零。
+	// GIF 在 quick 模式注入动图系统提示（svgGifPrompt），在 pixel 模式注入动图系统提示；
+	// 两者都不拼用户提示词，输入框只放用户自己写的话。layers 归一时清零。
 	GIF bool `json:"gif"`
 	// MultiStep 是 GenMode 的派生值（layers 时为 true），保留给旧配置与旧代码读取。
 	// 写入时由 NormalizeGenMode 统一回填，不要单独设置它。

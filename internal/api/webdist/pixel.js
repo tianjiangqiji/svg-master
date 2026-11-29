@@ -384,7 +384,21 @@
       const shown = playbackID || activeID;
       if (timelineShown !== shown) {
         timelineShown = shown;
-        timelineCards.get(shown)?.button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        const card = timelineCards.get(shown)?.button;
+        if (card) {
+          // 播放时的自动跟随（尤其是「末帧 → 首帧」回绕）必须瞬间到位。
+          // 容器 .pixel-timeline-frames 带 scroll-behavior:smooth，逐帧把高亮
+          // 平滑滚动会拖慢；从最右边回绕到最左边时更是一路慢慢滑回去。
+          // 播放中临时切到即时滚动，手动点击切换帧仍保留平滑效果。
+          if (playing) {
+            const prevBehavior = list.style.scrollBehavior;
+            list.style.scrollBehavior = 'auto';
+            card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            list.style.scrollBehavior = prevBehavior;
+          } else {
+            card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          }
+        }
       }
     }
 

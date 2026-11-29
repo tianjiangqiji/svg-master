@@ -1035,12 +1035,19 @@ table.caps input[type=checkbox]{margin:0 auto;display:block}
 .fseg-tool{border-color:var(--border2);background:var(--panel2)}
 .fseg-tool .fseg-head{color:var(--text2);font-family:var(--mono)}
 .fseg-tool .fseg-head .fh-label{display:flex;align-items:center;gap:5px;min-width:0}
-.fseg-tool .fseg-head .fh-label .tool-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fseg-tool .fseg-head .fh-label .tool-name{flex:0 0 auto;max-width:48%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fseg-tool .fseg-head .fh-args{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.8;font-size:9px}
 .fseg-tool .fseg-head .fh-badge{flex:0 0 auto;font-size:9px;padding:0 4px;border-radius:3px;border:1px solid var(--border)}
 .fseg-tool .fseg-head .fh-badge.ok{color:var(--ok);border-color:var(--ok)}
 .fseg-tool .fseg-head .fh-badge.run{color:var(--accent);border-color:var(--accent-dim)}
 .fseg-tool .fseg-head .fh-badge.fail{color:var(--err-fg);border-color:var(--err)}
+/* note 行：工具卡片里的「这一笔在画什么」，独立成行，比参数摘要优先被读到 */
+.fseg-tool .fseg-note{
+  padding:4px 8px;font-size:11px;line-height:1.55;color:var(--text2);
+  border-bottom:1px solid var(--border);background:var(--track);
+  border-left:2px solid var(--accent-dim);word-break:break-word;
+}
+.fseg-tool.folded .fseg-note{display:none}
 .fseg-tool .fseg-body{font-family:var(--mono);font-size:10.5px;line-height:1.55;color:var(--text2);max-height:calc(6 * 1.55em + 12px);overflow:auto;white-space:pre-wrap}
 .fseg-tool.folded .fseg-body{display:none}
 .fseg-tool.failed{border-color:var(--err);background:var(--err-bg)}
