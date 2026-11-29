@@ -46,12 +46,20 @@ func main() {
 		sizesArg = flag.String("sizes", "16,24,32,48,64,128,256", "ICO 内嵌尺寸，逗号分隔")
 		pxArg    = flag.Int("size", 1024, "渲染分辨率")
 		force    = flag.Bool("force", false, "忽略时间戳，全部重做")
+		verify   = flag.String("verify", "", "只校验：读该 exe 的资源目录，确认图标已链接")
 	)
 	flag.Parse()
 
 	sizes, err := parseSizes(*sizesArg)
 	if err != nil {
 		die(err)
+	}
+
+	if *verify != "" {
+		if err := verifyIcon(*verify, sizes); err != nil {
+			die(err)
+		}
+		return
 	}
 
 	// 第一段：SVG → PNG → ICO。

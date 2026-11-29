@@ -11,6 +11,8 @@ rem  NOTE: keep this file pure ASCII. cmd.exe parses .bat with the
 rem  OEM codepage, so UTF-8 Chinese text here would corrupt parsing.
 rem ============================================================
 setlocal
+rem Go tools print UTF-8; without this cmd renders it as mojibake.
+chcp 65001 >nul
 cd /d "%~dp0"
 
 set APPNAME=svg-master
@@ -23,12 +25,10 @@ echo.
 echo [1/6] Preparing output folder ...
 rem NOTE: keep this block ASCII - delete only exe and docs, KEEP data\
 if exist "%OUTDIR%\%APPNAME%.exe" (
-    del /q "%OUTDIR%\%APPNAME%.exe" 2>nul
-    if exist "%OUTDIR%\%APPNAME%.exe" (
-        echo   [ERROR] cannot remove %OUTDIR%\%APPNAME%.exe
-        echo           close the running %APPNAME%.exe first, then retry.
-        exit /b 1
-    )
+    rem Antivirus and Explorer preview can hold a freshly built exe for a
+    rem moment, so retry a few times before declaring it really locked.
+    call :rm_exe
+    if errorlevel 1 exit /b 1
 )
 if exist "%OUTDIR%\%APPNAME%.exe~" del /q "%OUTDIR%\%APPNAME%.exe~" 2>nul
 if exist "%OUTDIR%\README.md" del /q "%OUTDIR%\README.md" 2>nul
@@ -57,6 +57,10 @@ if exist "README-FIRST.txt" copy /y "README-FIRST.txt" "%OUTDIR%\README-FIRST.tx
 echo [6/6] Verifying ...
 if not exist "%OUTDIR%\%APPNAME%.exe" goto :fail
 for %%F in ("%OUTDIR%\%APPNAME%.exe") do set SIZE=%%~zF
+rem Read the PE resource table back: a missing icon still links fine,
+rem so "the exe exists" says nothing about whether the logo made it in.
+go run ./tools/winres -verify "%OUTDIR%\%APPNAME%.exe"
+if errorlevel 1 goto :fail
 
 echo.
 echo ============================================================
@@ -67,6 +71,22 @@ echo ============================================================
 dir /b "%OUTDIR%"
 echo.
 exit /b 0
+
+:rm_exe
+rem Delete the old exe, tolerating a short-lived lock. exit /b 1 if stuck.
+set RM_RETRY=0
+:rm_exe_loop
+del /q "%OUTDIR%\%APPNAME%.exe" 2>nul
+if not exist "%OUTDIR%\%APPNAME%.exe" exit /b 0
+set /a RM_RETRY+=1
+if %RM_RETRY% GEQ 6 goto :rm_exe_locked
+ping -n 2 127.0.0.1 >nul 2>&1
+goto :rm_exe_loop
+
+:rm_exe_locked
+echo   [ERROR] cannot remove %OUTDIR%\%APPNAME%.exe
+echo           close the running %APPNAME%.exe first, then retry.
+exit /b 1
 
 :fail
 echo.

@@ -46,6 +46,16 @@ build.bat
 改图标只改 `assets/icon.svg`，然后重跑一次 `go run ./tools/winres`。
 不要手改 `icon.ico`，更不要手改 `.syso`。
 
+图标资源链接失败时 `go build` 照样成功，产物却是个白纸图标。所以
+`build.bat` 第 6 步会把 exe 的 PE 资源表读回来：
+
+```
+go run ./tools/winres -verify dist\svg-master\svg-master.exe
+icon resource: RT_ICON=7 RT_GROUP_ICON=1 sizes=16,24,32,48,64,128,256
+```
+
+这行对不上就是图标没进 exe，按失败处理。手工构建时也建议跑一次。
+
 `winres` 按时间戳跳过没必要的步骤：`icon.ico` 比 `icon.svg` 新就不调浏览器。
 所以没有 Chrome/Edge 的机器也能正常构建（用入库的 ico），只是改了 SVG 才会报错。
 
