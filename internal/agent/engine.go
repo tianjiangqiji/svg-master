@@ -308,9 +308,14 @@ func (e *Engine) run(ctx context.Context, t Task) (Stats, error) {
 			// Match the delivery contract to the available SVG layer tools.
 			system = buildLayersSystemPrompt(canvas)
 		}
-		// 快速模式选了「多帧形式」才走系统提示：交付规范对用户隐形，输入框只放用户自己的话。
-		if t.Frames && mode == config.GenModeQuick {
-			system += "\n\n" + svgFramesPrompt()
+		// 快速模式选了动画形式才走系统提示：交付规范对用户隐形，输入框只放用户自己的话。
+		if mode == config.GenModeQuick {
+			switch config.NormalizeSVGForm(t.SVGForm) {
+			case config.SVGFormCode:
+				system += "\n\n" + svgCodeAnimPrompt()
+			case config.SVGFormFrames:
+				system += "\n\n" + svgFramesPrompt()
+			}
 		}
 		if extra := strings.TrimSpace(t.System); extra != "" {
 			system += "\n\n" + extra

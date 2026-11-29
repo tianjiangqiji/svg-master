@@ -369,6 +369,7 @@ func (s *Store) load() error {
 	v = MigrateTo3(v)
 	v = MigrateTo4(v)
 	v = MigrateTo5(v)
+	v = MigrateTo6(v)
 	norm, err := Normalize(v, DefaultSettings())
 	if err != nil {
 		s.cur = DefaultSettings()
@@ -433,6 +434,21 @@ func MigrateTo5(v Settings) Settings {
 		v.Version = 5
 	}
 	// 直接调用本迁移也要处理旧 anim，并保证派生字段归一与重复执行幂等。
+	v.Agent = NormalizeGenMode(v.Agent)
+	return v
+}
+
+// MigrateTo6 把 v5 配置升到 v6：SVG 形式由两段扩成三段。
+//
+// v5 的 code 是「单帧、不带动画」的普通代码，语义等于 v6 的 static；
+// v6 的 code 改指「代码动画（SMIL）」。frames 语义没变，原样保留。
+func MigrateTo6(v Settings) Settings {
+	if v.Version < 6 {
+		if v.Agent.SVGForm == SVGFormCode {
+			v.Agent.SVGForm = SVGFormStatic
+		}
+		v.Version = 6
+	}
 	v.Agent = NormalizeGenMode(v.Agent)
 	return v
 }

@@ -84,8 +84,9 @@ type Task struct {
 	Model   string              `json:"model"`
 	System  string              `json:"system,omitempty"` // 额外系统提示（可选）
 	Session string              `json:"session,omitempty"`
-	// Frames 是快速模式「多帧形式」的开关：只影响系统提示（svgFramesPrompt），不拼用户提示词。
-	Frames bool        `json:"frames,omitempty"`
+	// SVGForm 是快速模式的 SVG 交付形态：static / code（代码动画）/ frames（多帧动画）。
+	// 只影响系统提示（svgCodeAnimPrompt / svgFramesPrompt），不拼用户提示词。
+	SVGForm string `json:"svgForm,omitempty"`
 	Pixel  *PixelInput `json:"-"`
 	// History 跨请求延续的历史消息（连续对话模式）；引擎把它拼在本次输入之前，
 	// 运行结束后可通过 Engine.History() 取回完整历史（含本轮）。

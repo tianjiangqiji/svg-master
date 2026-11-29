@@ -11,7 +11,9 @@ const AppVersion = "1.4.1"
 
 // SettingsVersion 是 settings.json 的格式版本。
 // v5 引入像素生成方式与 GIF 开关，并迁移旧 anim 配置。
-const SettingsVersion = 5
+// v6 把 SVG 形式从两段（code/frames）扩成三段（static/code/frames）：旧的 code 是
+// 「不带动画的单帧代码」，对应新的 static；新的 code 改指「代码动画（SMIL）」。
+const SettingsVersion = 6
 
 // 协议枚举。与前端下拉、llm 层实现一一对应。
 const (
@@ -40,15 +42,19 @@ const (
 	GenModeAnim   = "anim"
 )
 
-// SVG 交付形态（只对快速模式有效）：决定模型交付单帧代码还是逐帧分组的多帧画面。
+// SVG 交付形态（只对快速模式有效）：三段式，决定模型交付静态图、代码动画还是多帧画面。
 //
-//   - SVGFormCode   单帧 SVG 代码，代码视图里就是整幅画面；
-//   - SVGFormFrames 根 <svg> 下按 data-frame 分组的多帧画面，才出现帧率、帧时间轴与单帧代码。
+//   - SVGFormStatic 静态单张 SVG，不注入任何动画规范；
+//   - SVGFormCode   代码动画：仍是单个 SVG，但用 SMIL（<animate> 等）在内部做动画；
+//   - SVGFormFrames 多帧动画：根 <svg> 下按 data-frame 分组，才出现帧时间轴与单帧代码。
+//
+// 后两者都算动图：显示生成帧率、画布动图条，可导出 GIF；只有 frames 有帧时间轴。
 const (
+	SVGFormStatic = "static"
 	SVGFormCode   = "code"
 	SVGFormFrames = "frames"
-	// DefaultSVGForm 默认交付单帧代码：多帧是显式选了「多帧形式」并打开 GIF 动图才需要的形态。
-	DefaultSVGForm = SVGFormCode
+	// DefaultSVGForm 默认交付静态图：动画是显式选了动画形式才需要的形态。
+	DefaultSVGForm = SVGFormStatic
 )
 
 // 单次模型响应的「无数据」容忍时长（秒）。
@@ -129,12 +135,14 @@ func NormalizeGenMode(a AgentSettings) AgentSettings {
 	return a
 }
 
-// NormalizeSVGForm 把 SVG 交付形态归一到合法值：只有 frames 例外，其余一律回落到单帧代码。
+// NormalizeSVGForm 把 SVG 交付形态归一到合法值：static / code / frames 之外一律回落到静态。
 func NormalizeSVGForm(form string) string {
-	if form == SVGFormFrames {
-		return SVGFormFrames
+	switch form {
+	case SVGFormCode, SVGFormFrames:
+		return form
+	default:
+		return SVGFormStatic
 	}
-	return SVGFormCode
 }
 
 // ProtocolMeta 描述每种协议的展示信息与默认 Base URL。
@@ -265,8 +273,8 @@ type AgentSettings struct {
 	// GIF 在 quick 模式注入动图系统提示（svgGifPrompt），在 pixel 模式注入动图系统提示；
 	// 两者都不拼用户提示词，输入框只放用户自己写的话。layers 归一时清零。
 	GIF bool `json:"gif"`
-	// SVGForm 是快速模式的 SVG 交付形态：code=单帧代码，frames=多帧分组。
-	// 只有 frames 才注入多帧规范并显示生成帧率 / 帧时间轴；layers 与 pixel 忽略它。
+	// SVGForm 是快速模式的 SVG 交付形态：static=静态图，code=代码动画（SMIL），frames=多帧分组。
+	// code 与 frames 都注入动画规范并显示生成帧率 / 动图条，只有 frames 显示帧时间轴；layers 与 pixel 忽略它。
 	SVGForm string `json:"svgForm"`
 	// MultiStep 是 GenMode 的派生值（layers 时为 true），保留给旧配置与旧代码读取。
 	// 写入时由 NormalizeGenMode 统一回填，不要单独设置它。

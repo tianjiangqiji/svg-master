@@ -48,7 +48,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		Layer     string              `json:"layer"`     // 前端当前选中的图层（可选，仅作提示）
 		GenMode   string              `json:"genMode"`   // 生成方式：quick / layers / anim；空则回落到设置值
 		MultiStep *bool               `json:"multiStep"` // 旧字段，genMode 缺失时用它推断
-		Frames    bool                `json:"frames"`    // 快速模式选了「多帧形式」（只进系统提示，不拼提示词）
+		SVGForm   string              `json:"svgForm"`   // 快速模式选的 SVG 形式：static / code / frames（只进系统提示）
 	}
 	if err := readJSON(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -315,8 +315,13 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		Session: session,
 		History: history,
 		Pixel:   pixelInput,
-		// 多帧形式只决定系统提示，不进用户提示词。
-		Frames: !isPixel && in.Frames,
+		// SVG 形式只决定系统提示，不进用户提示词；像素模式不适用，统一按静态处理。
+		SVGForm: func() string {
+			if isPixel {
+				return config.SVGFormStatic
+			}
+			return config.NormalizeSVGForm(in.SVGForm)
+		}(),
 	})
 	if isPixel {
 		if saveErr := proj.EndPixelTurn(eng.History(), err == nil); saveErr != nil && err == nil {

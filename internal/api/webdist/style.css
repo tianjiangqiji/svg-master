@@ -559,7 +559,7 @@ input[type=checkbox]{accent-color:var(--accent);width:13px;height:13px;margin:0;
 .gif-option{display:flex;align-items:center;gap:8px;min-height:32px;padding:3px 2px;color:var(--muted);font-size:11px}
 /* SVG 形式分段控件：与对话模式的 .seg 同源，铺满左栏宽度 */
 #svgFormField .seg{width:100%}
-#svgFormField .seg-btn{flex:1 1 0;text-align:center;padding:4px 6px}
+#svgFormField .seg-btn{flex:1 1 0;text-align:center;padding:4px 4px;font-size:11px;white-space:nowrap}
 #codeFrame{height:24px;padding:0 6px;font-size:11px;max-width:120px}
 .switch-control{display:inline-flex;align-items:center;gap:7px;min-height:28px;color:var(--text2);font-size:12px;cursor:pointer;white-space:nowrap}
 .switch-control input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}

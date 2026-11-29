@@ -84,11 +84,13 @@
               <button class="gen-opt" type="button" data-mode="layers" role="radio" aria-checked="false">多图层</button>
               <button class="gen-opt" type="button" data-mode="pixel" role="radio" aria-checked="false">像素</button>
             </div>
-            <!-- SVG 形式：只有「多帧形式」才会出现生成帧率、画布动图条与帧时间轴 -->
+            <!-- SVG 形式：静态不带动画；代码动画用 SMIL；多帧动画按 data-frame 分组。
+                 后两者才出现生成帧率、画布动图条与 GIF 导出，多帧动画另有帧时间轴 -->
             <div class="fld hidden" id="svgFormField"><span>SVG 形式</span>
               <div class="seg" id="svgFormSeg" role="radiogroup" aria-label="SVG 形式">
-                <button class="seg-btn" type="button" data-form="code" role="radio" aria-checked="false" title="交付单张静态 SVG">代码形式</button>
-                <button class="seg-btn" type="button" data-form="frames" role="radio" aria-checked="false" title="按 data-frame 分组交付逐帧画面，可播放、可编辑帧">多帧形式</button>
+                <button class="seg-btn" type="button" data-form="static" role="radio" aria-checked="false" title="交付单张静态 SVG，不含动画">静态</button>
+                <button class="seg-btn" type="button" data-form="code" role="radio" aria-checked="false" title="单个 SVG 用 SMIL（animate 等）在内部做动画">代码动画</button>
+                <button class="seg-btn" type="button" data-form="frames" role="radio" aria-checked="false" title="按 data-frame 分组交付逐帧画面，可播放、可编辑帧">多帧动画</button>
               </div>
             </div>
             <!-- 像素模式自己的动图开关：SVG 侧改由上面的「SVG 形式」决定 -->

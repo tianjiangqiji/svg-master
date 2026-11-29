@@ -98,6 +98,10 @@ func TestMigrateTo5(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			got := MigrateTo5(c.in)
+			if got.Version != 5 {
+				t.Fatalf("MigrateTo5 后 Version = %d，期望停在 5 以继续执行 v6 迁移", got.Version)
+			}
+			got = MigrateTo6(got)
 			if got.Version != SettingsVersion {
 				t.Fatalf("Version = %d，期望 %d", got.Version, SettingsVersion)
 			}
@@ -122,8 +126,9 @@ func TestMigrateTo4StopsAtVersion4(t *testing.T) {
 		t.Fatalf("MigrateTo4 后 Version = %d，期望停在 4 以继续执行 v5 迁移", v.Version)
 	}
 	v = MigrateTo5(v)
+	v = MigrateTo6(v)
 	if v.Version != SettingsVersion || v.Agent.GenMode != GenModeQuick {
-		t.Fatalf("v3 未完整迁移到 v5：%+v", v)
+		t.Fatalf("v3 未完整迁移到 v%d：%+v", SettingsVersion, v)
 	}
 }
 
@@ -213,3 +218,85 @@ func TestGIFJSONKeyAndQuickRoundTrip(t *testing.T) {
 		t.Fatalf("切换 layers 后未清除 GIF：%+v", got)
 	}
 }
+
+func TestMigrateTo6StaticCodeFrames(t *testing.T) {
+	cases := []struct {
+		name string
+		form string
+		want string
+	}{
+		{"v5 code 变为 static", SVGFormCode, SVGFormStatic},
+		{"frames 原样保留", SVGFormFrames, SVGFormFrames},
+		{"static 原样保留", SVGFormStatic, SVGFormStatic},
+		{"空值回落 static", "", SVGFormStatic},
+		{"脏值回落 static", "weird", SVGFormStatic},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			v := DefaultSettings()
+			v.Version = 5
+			v.Agent.SVGForm = c.form
+			got := MigrateTo6(v)
+			if got.Version != SettingsVersion {
+				t.Fatalf("Version = %d，期望 %d", got.Version, SettingsVersion)
+			}
+			if got.Agent.SVGForm != c.want {
+				t.Fatalf("svgForm = %q，期望 %q", got.Agent.SVGForm, c.want)
+			}
+			if again := MigrateTo6(got); !reflect.DeepEqual(again, got) {
+				t.Fatalf("重复迁移不幂等：%+v -> %+v", got, again)
+			}
+		})
+	}
+}
+
+func TestStoreLoadsV5SVGFormAsV6(t *testing.T) {
+	dir := t.TempDir()
+	v := DefaultSettings()
+	v.Version = 5
+	v.Agent.GenMode = GenModeQuick
+	v.Agent.SVGForm = SVGFormCode
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := s.Settings()
+	if got.Version != SettingsVersion || got.Agent.SVGForm != SVGFormStatic {
+		t.Fatalf("加载 v5 配置后 version=%d svgForm=%q，期望 %d/%q",
+			got.Version, got.Agent.SVGForm, SettingsVersion, SVGFormStatic)
+	}
+	// 用户在新版明确选了代码动画，重新加载后必须保留（迁移只跑一次）。
+	st := s.Settings()
+	st.Agent.SVGForm = SVGFormCode
+	if err := s.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.Settings().Agent.SVGForm; got != SVGFormCode {
+		t.Fatalf("v6 保存的代码动画被迁移清掉：%q", got)
+	}
+}
+
+func TestNormalizeSVGForm(t *testing.T) {
+	for _, ok := range []string{SVGFormStatic, SVGFormCode, SVGFormFrames} {
+		if got := NormalizeSVGForm(ok); got != ok {
+			t.Errorf("NormalizeSVGForm(%q) = %q，期望原样返回", ok, got)
+		}
+	}
+	for _, bad := range []string{"", "anim", "gif", "CODE"} {
+		if got := NormalizeSVGForm(bad); got != SVGFormStatic {
+			t.Errorf("NormalizeSVGForm(%q) = %q，期望回落 %q", bad, got, SVGFormStatic)
+		}
+	}
+}
+

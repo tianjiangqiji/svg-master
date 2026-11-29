@@ -709,7 +709,7 @@
     st.agent.genMode = S.genMode;
     st.agent.multiStep = S.genMode === 'layers';
     $('gifEnabled').checked = !!st.agent.gif;
-    st.agent.svgForm = st.agent.svgForm === 'frames' ? 'frames' : 'code';
+    st.agent.svgForm = SVG_FORMS.indexOf(st.agent.svgForm) >= 0 ? st.agent.svgForm : 'static';
     syncGenSwitch();
     // 这里只做「设置 → 输入框」同步；默认提示词由 boot / 清空流程注入。
     setPrompt($('prompt').value);
@@ -2219,35 +2219,52 @@
   // SVG 形式（代码形式 / 多帧形式）与像素模式的 GIF 开关都只影响系统提示
   // （见 internal/agent/svg_frames_prompt.go），不拼进输入框：
   // 输入框里只有用户自己写的话，开关只决定这一轮带不带多帧规范。
-  const SVG_FORMS = ['code', 'frames'];
+  // SVG 形式三段：静态 / 代码动画（SMIL）/ 多帧动画（data-frame 分组）。
+  const SVG_FORMS = ['static', 'code', 'frames'];
 
-  // svgForm 读当前 SVG 交付形态：只有 frames 才要帧率、帧条与时间轴。
   function svgForm() {
     const f = S.settings?.agent?.svgForm;
-    return f === 'frames' ? 'frames' : 'code';
+    return SVG_FORMS.indexOf(f) >= 0 ? f : 'static';
   }
 
-  // gifActive 保留原名给动图相关逻辑复用：快速模式下「多帧形式」= 原来的 GIF 开。
+  // svgAnimated 判断当前是不是动画形态：代码动画与多帧动画都要帧率、动图条与 GIF 导出。
+  function svgAnimated() {
+    return svgForm() !== 'static';
+  }
+
+  // gifActive 沿用旧名：需要「帧时间轴 + 逐帧编辑」的只有多帧动画。
   function gifActive() {
     return S.genMode === 'quick' && svgForm() === 'frames';
   }
 
-  // setSvgForm 切换代码形式 / 多帧形式，并让帧率、动图条与时间轴跟着显隐。
+  // animActive 判断快速模式要不要挂播放器与动图条：两种动画形态都要。
+  // 像素模式有自己的动画板，不共用这条工具条。
+  function animActive() {
+    return S.genMode === 'quick' && svgAnimated();
+  }
+
+  // setSvgForm 切换 SVG 形式，并让帧率、动图条与时间轴跟着显隐。
   function setSvgForm(form) {
     if (!S.settings) return;
-    const next = SVG_FORMS.indexOf(form) >= 0 ? form : 'code';
+    const next = SVG_FORMS.indexOf(form) >= 0 ? form : 'static';
     if (svgForm() === next) { syncGenSwitch(); return; }
     S.settings.agent = S.settings.agent || {};
     S.settings.agent.svgForm = next;
     if (S.genMode === 'quick') {
-      // 多帧形式挂上播放器；代码形式停下播放，但已有多帧的画面不能全放出来
+      // 动画形态挂上播放器；静态形式停下播放，但已有多帧的画面不能全放出来
       // （所有帧叠在一起会糊成一片），只留第一帧当静态图看。
-      if (next === 'frames') {
+      if (next !== 'static') {
         animMount();
       } else {
         animStop();
         const root = animRoot();
-        if (root && animGroups(root).length > 1) animShowFrame(root, 0);
+        if (!root) { /* 画布还是空的 */ }
+        else {
+          // 多帧画面只留第一帧当静态图看（全放出来会叠成一片）；
+          // 纯 SMIL 画面则显式暂停在起点。
+          if (animGroups(root).length > 1) animShowFrame(root, 0);
+          if (typeof root.pauseAnimations === 'function') root.pauseAnimations();
+        }
       }
     }
     syncGenSwitch();
@@ -2367,8 +2384,8 @@
     // 快速模式用「SVG 形式」，像素模式保留自己的「GIF 动图」开关。
     $('svgFormField')?.classList.toggle('hidden', S.genMode !== 'quick');
     $('gifOption')?.classList.toggle('hidden', S.genMode !== 'pixel');
-    // 生成帧率只服务会产出多帧画面的场景：快速模式的多帧形式与像素动画。
-    const animated = S.genMode === 'pixel' ? !!S.settings?.agent?.gif : gifActive();
+    // 生成帧率只服务会动的场景：快速模式的代码动画 / 多帧动画，以及像素动图。
+    const animated = S.genMode === 'pixel' ? !!S.settings?.agent?.gif : animActive();
     $('animSettings')?.classList.toggle('hidden', !animated);
     $('gifEnabled').checked = !!S.settings?.agent?.gif;
     syncSvgFormSeg();
@@ -2552,11 +2569,11 @@
     return '—';
   }
 
-  // syncAnimBar 把动图状态画到工具条上；非动图模式直接隐藏。
+  // syncAnimBar 把动图状态画到工具条上；静态形式与像素静态图直接隐藏。
   function syncAnimBar() {
     const bar = $('animBar');
     if (!bar) return;
-    const on = gifActive();
+    const on = animActive();
     bar.classList.toggle('hidden', !on);
     // 导出 GIF 常驻顶栏（保存按钮左侧），只有动图模式才露面。
     const gif = $('btnGif');
@@ -2564,7 +2581,14 @@
     updateSaveTitle();
     // 时间轴显隐与开关同步，关闭时也要走一次渲染清空轨道。
     renderGifTimeline();
-    if (!on) { animStop(); return; }
+    if (!on) {
+      animStop();
+      // 静态形式下画布上可能还留着上一版带 SMIL 的图：不显式暂停，
+      // 浏览器会继续按自己的时间轴播，看起来像「静态」其实在动。
+      const root = animRoot();
+      if (root && typeof root.pauseAnimations === 'function') root.pauseAnimations();
+      return;
+    }
     animAnalyze();
     const a = S.anim;
     const fps = $('animFps');
@@ -2921,7 +2945,16 @@
 
   // animOnSVG 画布换了新图时调用：重新判定来源，GIF 开启时自动接着播。
   function animOnSVG() {
-    if (!gifActive()) return;
+    if (!animActive()) {
+      // 静态形式下画布可能仍是上一版的多帧或 SMIL 画面：多帧全放出来会叠成一片，
+      // 只留第一帧当静态图看；SMIL 必须显式暂停，否则静态形式下画面照旧在动。
+      const still = animRoot();
+      if (S.genMode === 'quick' && still) {
+        if (animGroups(still).length > 1) animShowFrame(still, 0);
+        if (typeof still.pauseAnimations === 'function') still.pauseAnimations();
+      }
+      return;
+    }
     const a = S.anim;
     animStop();
     a.index = 0;
@@ -3825,7 +3858,8 @@
     if (!S.settings) { toast('设置尚未加载', true); return; }
     syncInputsToSettings();
     const rawPrompt = $('prompt').value;
-    // 输入框只放用户自己写的话；GIF 交付规范由服务端拼进系统提示（见 svg_gif_prompt.go），
+    // 输入框只放用户自己写的话；动图交付规范由服务端拼进系统提示
+    // （见 svg_code_anim_prompt.go / svg_frames_prompt.go），
     // 这里判断「用户到底写了没有」直接看输入框即可。
     const basePrompt = rawPrompt.trim();
     let prompt = rawPrompt.trim();
@@ -3935,7 +3969,7 @@
     if (pixelRun) Object.assign(body, pixel.requestFields(), { pixelDraftMode: pixelMode });
     else Object.assign(body, {
       images: S.images.map((i) => ({ mime: i.mime, data: i.data })),
-      canvas: S.canvas, genMode: S.genMode, multiStep: S.genMode === 'layers', frames: gifActive(),
+      canvas: S.canvas, genMode: S.genMode, multiStep: S.genMode === 'layers', svgForm: svgForm(),
     });
 
     let rejectedBeforeStream = false;
@@ -4445,7 +4479,7 @@
     // 工程模式下「保存」= 落盘（图层文件 + project.json）；
     // 按住 Alt（或快速模式）时退化为导出单文件 SVG。
     // 动图模式例外：动图没有可落盘的图层工程，保存一律导出 SVG 源码文件。
-    if (!gifActive() && !ev.altKey && S.project && S.project.open && S.project.mode === 'project') {
+    if (!animActive() && !ev.altKey && S.project && S.project.open && S.project.mode === 'project') {
       try {
         const r = await api('/api/project/save', { method: 'POST', body: {} });
         addLog('LOG', `工程已保存${r && r.files ? `（${r.files} 个文件）` : ''}`);
@@ -4488,7 +4522,7 @@
   function updateSaveTitle() {
     const b = $('btnSave');
     if (!b) return;
-    if (gifActive()) {
+    if (animActive()) {
       b.title = '导出 SVG 源码文件';
       b.textContent = '保存代码';
       return;
