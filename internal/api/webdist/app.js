@@ -2384,8 +2384,9 @@
     // 快速模式用「SVG 形式」，像素模式保留自己的「GIF 动图」开关。
     $('svgFormField')?.classList.toggle('hidden', S.genMode !== 'quick');
     $('gifOption')?.classList.toggle('hidden', S.genMode !== 'pixel');
-    // 生成帧率只服务会动的场景：快速模式的代码动画 / 多帧动画，以及像素动图。
-    const animated = S.genMode === 'pixel' ? !!S.settings?.agent?.gif : animActive();
+    // 生成帧率只服务「按帧交付」的场景：多帧动画与像素动图。
+    // 代码动画的节奏由 SMIL 自己写 dur，不设帧率、后端也不下发帧率提示，因此这里不露面。
+    const animated = S.genMode === 'pixel' ? !!S.settings?.agent?.gif : svgForm() === 'frames';
     $('animSettings')?.classList.toggle('hidden', !animated);
     $('gifEnabled').checked = !!S.settings?.agent?.gif;
     syncSvgFormSeg();

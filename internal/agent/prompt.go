@@ -88,8 +88,9 @@ func contextClearedNote() string {
 // playbackNote 把左栏的生成帧率转成提示。追加在本轮用户消息末尾（不进 system），
 // 这样 system 在整个会话内保持不变，拖动滑块不会打掉提示缓存。
 //
-// 生成帧率会随提示词下发给模型，模型据此安排帧数与节奏；画布上的展示帧率默认跟随它，
-// 但最终输出帧率以用户在画布工具条上设定的展示帧率为准。
+// 只有「按帧交付」的场景（多帧动画、像素动图）才下发：模型据此安排帧数与节奏。
+// 代码动画用 SMIL 自己写 dur，静态图没有时间轴，两者都不调用本函数。
+// 画布上的展示帧率默认跟随生成帧率，但最终输出帧率以工具条上的展示帧率为准。
 func playbackNote(a config.AgentSettings, pixel bool) string {
 	a = config.NormalizePlayback(a)
 	var b strings.Builder

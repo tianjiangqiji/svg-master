@@ -327,9 +327,12 @@ func (e *Engine) run(ctx context.Context, t Task) (Stats, error) {
 		if e.deps.ContextClearedAt > 0 && e.deps.LayerTools {
 			system += "\n\n" + contextClearedNote()
 		}
-		// 生成帧率同样对 SVG 动图可见（它决定 <animate> 的 dur 取值），放在本轮用户消息末尾。
+		// 生成帧率只服务多帧动画：它决定帧数、每帧 dur 与节奏。代码动画用 SMIL 自己写时长，
+		// 静态图没有时间轴，两者都不下发帧率——否则模型会把帧率硬塞进 dur，反而被数字绑住。
 		msgs = buildInitialMessages(t)
-		msgs[0].Blocks = append(msgs[0].Blocks, llm.Block{Type: llm.BlockText, Text: playbackNote(e.deps.Settings, false)})
+		if mode == config.GenModeQuick && config.NormalizeSVGForm(t.SVGForm) == config.SVGFormFrames {
+			msgs[0].Blocks = append(msgs[0].Blocks, llm.Block{Type: llm.BlockText, Text: playbackNote(e.deps.Settings, false)})
+		}
 	}
 	// 连续对话：把上一轮结束时的完整历史拼在本次输入之前（浅拷贝，运行期只 append）。
 	if len(t.History) > 0 {
