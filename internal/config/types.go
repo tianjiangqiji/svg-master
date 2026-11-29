@@ -40,6 +40,17 @@ const (
 	GenModeAnim   = "anim"
 )
 
+// SVG 交付形态（只对快速模式有效）：决定模型交付单帧代码还是逐帧分组的多帧画面。
+//
+//   - SVGFormCode   单帧 SVG 代码，代码视图里就是整幅画面；
+//   - SVGFormFrames 根 <svg> 下按 data-frame 分组的多帧画面，才出现帧率、帧时间轴与单帧代码。
+const (
+	SVGFormCode   = "code"
+	SVGFormFrames = "frames"
+	// DefaultSVGForm 默认交付单帧代码：多帧是显式选了「多帧形式」并打开 GIF 动图才需要的形态。
+	DefaultSVGForm = SVGFormCode
+)
+
 // 单次模型响应的「无数据」容忍时长（秒）。
 //
 // 语义与 Transport.Timeout / IdleTimeout 一致：首字节等待与流中途空闲共用同一个值，
@@ -110,11 +121,20 @@ func NormalizeGenMode(a AgentSettings) AgentSettings {
 	}
 	a.GenMode = mode
 	a.MultiStep = mode == GenModeLayers
+	a.SVGForm = NormalizeSVGForm(a.SVGForm)
 	// GIF 在快速模式注入动图提示词后缀，在像素模式注入动图系统提示；仅多图层不支持。
 	if mode != GenModeQuick && mode != GenModePixel {
 		a.GIF = false
 	}
 	return a
+}
+
+// NormalizeSVGForm 把 SVG 交付形态归一到合法值：只有 frames 例外，其余一律回落到单帧代码。
+func NormalizeSVGForm(form string) string {
+	if form == SVGFormFrames {
+		return SVGFormFrames
+	}
+	return SVGFormCode
 }
 
 // ProtocolMeta 描述每种协议的展示信息与默认 Base URL。
@@ -245,6 +265,9 @@ type AgentSettings struct {
 	// GIF 在 quick 模式注入动图系统提示（svgGifPrompt），在 pixel 模式注入动图系统提示；
 	// 两者都不拼用户提示词，输入框只放用户自己写的话。layers 归一时清零。
 	GIF bool `json:"gif"`
+	// SVGForm 是快速模式的 SVG 交付形态：code=单帧代码，frames=多帧分组。
+	// 只有 frames 才注入多帧规范并显示生成帧率 / 帧时间轴；layers 与 pixel 忽略它。
+	SVGForm string `json:"svgForm"`
 	// MultiStep 是 GenMode 的派生值（layers 时为 true），保留给旧配置与旧代码读取。
 	// 写入时由 NormalizeGenMode 统一回填，不要单独设置它。
 	MultiStep bool `json:"multiStep"`
@@ -360,6 +383,7 @@ func DefaultSettings() Settings {
 			TimeoutSec: DefaultTimeoutSec,
 			GenMode:    GenModeLayers,
 			GIF:        false,
+			SVGForm:    DefaultSVGForm,
 			MultiStep:  true,
 			MaxFPS:     DefaultMaxFPS,
 		},

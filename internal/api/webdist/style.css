@@ -542,7 +542,9 @@ input[type=checkbox]{accent-color:var(--accent);width:13px;height:13px;margin:0;
 .gif-frame:hover{border-color:var(--border2);background:var(--field-hover);color:var(--text)}
 .gif-frame.active{border-color:var(--accent);background:var(--accent-soft);color:var(--text)}
 .gif-frame:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.gif-frame-thumb{display:block;width:44px;height:40px;background:var(--bg);border-radius:3px}
+.gif-frame-thumb{display:block;width:44px;height:40px;background:var(--bg);border-radius:3px;object-fit:contain;object-position:center;pointer-events:none}
+.gif-frame.dragging{opacity:.45}
+.gif-frame.drop-target{border-color:var(--accent);background:var(--accent-soft)}
 .gif-frame-index{font-size:10px;line-height:1;color:var(--text2)}
 .gif-frame-ops{position:absolute;top:2px;right:2px;display:none;gap:2px}
 .gif-frame:hover .gif-frame-ops,.gif-frame.active .gif-frame-ops{display:flex}
@@ -555,6 +557,10 @@ input[type=checkbox]{accent-color:var(--accent);width:13px;height:13px;margin:0;
 .gen-hint:empty{display:none}
 .gen-hint.warn{color:var(--warn)}
 .gif-option{display:flex;align-items:center;gap:8px;min-height:32px;padding:3px 2px;color:var(--muted);font-size:11px}
+/* SVG 形式分段控件：与对话模式的 .seg 同源，铺满左栏宽度 */
+#svgFormField .seg{width:100%}
+#svgFormField .seg-btn{flex:1 1 0;text-align:center;padding:4px 6px}
+#codeFrame{height:24px;padding:0 6px;font-size:11px;max-width:120px}
 .switch-control{display:inline-flex;align-items:center;gap:7px;min-height:28px;color:var(--text2);font-size:12px;cursor:pointer;white-space:nowrap}
 .switch-control input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 .switch-track{position:relative;width:30px;height:17px;flex:0 0 30px;border:1px solid var(--border2);border-radius:999px;background:var(--field);transition:background var(--t),border-color var(--t)}

@@ -84,7 +84,15 @@
               <button class="gen-opt" type="button" data-mode="layers" role="radio" aria-checked="false">多图层</button>
               <button class="gen-opt" type="button" data-mode="pixel" role="radio" aria-checked="false">像素</button>
             </div>
-            <div class="gif-option" id="gifOption">
+            <!-- SVG 形式：只有「多帧形式」才会出现生成帧率、画布动图条与帧时间轴 -->
+            <div class="fld hidden" id="svgFormField"><span>SVG 形式</span>
+              <div class="seg" id="svgFormSeg" role="radiogroup" aria-label="SVG 形式">
+                <button class="seg-btn" type="button" data-form="code" role="radio" aria-checked="false" title="交付单张静态 SVG">代码形式</button>
+                <button class="seg-btn" type="button" data-form="frames" role="radio" aria-checked="false" title="按 data-frame 分组交付逐帧画面，可播放、可编辑帧">多帧形式</button>
+              </div>
+            </div>
+            <!-- 像素模式自己的动图开关：SVG 侧改由上面的「SVG 形式」决定 -->
+            <div class="gif-option hidden" id="gifOption">
               <label class="switch-control" for="gifEnabled">
                 <input id="gifEnabled" type="checkbox" role="switch" />
                 <span class="switch-track" aria-hidden="true"><span></span></span>
@@ -348,6 +356,7 @@
           <div class="stat"><span class="k">行数</span><span class="v mono" id="codeLines">—</span></div>
           <div class="stat"><span class="k">字节</span><span class="v mono" id="codeBytes">—</span></div>
           <div class="stat"><span class="k">折叠</span><span class="v mono" id="codeFolds">0</span></div>
+          <select class="hidden" id="codeFrame" aria-label="选择要查看的帧"></select>
           <div class="spacer"></div>
           <button class="btn sm" id="btnWrap" type="button">自动换行</button>
           <button class="btn sm" id="btnFoldAll" type="button">全部折叠</button>

@@ -155,6 +155,7 @@
     lastStats: null,
     // 代码视图
     codeOpen: false,
+    codeFrame: -1,       // 代码视图正在看第几帧（-1 = 整幅，仅多帧形式有意义）
     codeLines: [],       // [{indent,text,foldable,delta}]
     folds: new Set(),    // 已折叠的行号
     wrap: false,
@@ -708,6 +709,7 @@
     st.agent.genMode = S.genMode;
     st.agent.multiStep = S.genMode === 'layers';
     $('gifEnabled').checked = !!st.agent.gif;
+    st.agent.svgForm = st.agent.svgForm === 'frames' ? 'frames' : 'code';
     syncGenSwitch();
     // 这里只做「设置 → 输入框」同步；默认提示词由 boot / 清空流程注入。
     setPrompt($('prompt').value);
@@ -942,6 +944,7 @@
       st.agent.genMode = S.genMode;
       st.agent.multiStep = S.genMode === 'layers';
       st.agent.maxFps = clamp(parseInt($('maxFps')?.value, 10) || st.agent.maxFps || 8, 1, 30);
+      st.agent.svgForm = svgForm();
     }
     st.workspace = S.genMode === 'pixel' ? 'pixel' : 'svg';
     st.layers = st.layers || {};
@@ -2213,11 +2216,43 @@
   function hasSession() { return !!(hasWorkspaceProject() && S.session); }
 
   // ── 创作模式：快速 / 多图层 / 像素 ──────────────────────
-  // GIF 交付规范走系统提示（见 internal/agent/svg_gif_prompt.go），不再拼进输入框：
-  // 输入框里只有用户自己写的话，开关只决定这一轮带不带动图规范。
+  // SVG 形式（代码形式 / 多帧形式）与像素模式的 GIF 开关都只影响系统提示
+  // （见 internal/agent/svg_frames_prompt.go），不拼进输入框：
+  // 输入框里只有用户自己写的话，开关只决定这一轮带不带多帧规范。
+  const SVG_FORMS = ['code', 'frames'];
+
+  // svgForm 读当前 SVG 交付形态：只有 frames 才要帧率、帧条与时间轴。
+  function svgForm() {
+    const f = S.settings?.agent?.svgForm;
+    return f === 'frames' ? 'frames' : 'code';
+  }
+
+  // gifActive 保留原名给动图相关逻辑复用：快速模式下「多帧形式」= 原来的 GIF 开。
   function gifActive() {
-    // 与像素模式同构：开关状态只影响系统提示，显隐与持久化单独判断（见 syncGenSwitch）。
-    return S.genMode === 'quick' && !!S.settings?.agent?.gif;
+    return S.genMode === 'quick' && svgForm() === 'frames';
+  }
+
+  // setSvgForm 切换代码形式 / 多帧形式，并让帧率、动图条与时间轴跟着显隐。
+  function setSvgForm(form) {
+    if (!S.settings) return;
+    const next = SVG_FORMS.indexOf(form) >= 0 ? form : 'code';
+    if (svgForm() === next) { syncGenSwitch(); return; }
+    S.settings.agent = S.settings.agent || {};
+    S.settings.agent.svgForm = next;
+    if (S.genMode === 'quick') {
+      // 多帧形式挂上播放器；代码形式停下播放，但已有多帧的画面不能全放出来
+      // （所有帧叠在一起会糊成一片），只留第一帧当静态图看。
+      if (next === 'frames') {
+        animMount();
+      } else {
+        animStop();
+        const root = animRoot();
+        if (root && animGroups(root).length > 1) animShowFrame(root, 0);
+      }
+    }
+    syncGenSwitch();
+    if (S.codeOpen) renderCode();
+    persist();
   }
   function setPrompt(value) {
     const ta = $('prompt');
@@ -2257,10 +2292,14 @@
       persist();
       return;
     }
-    if (gifActive()) animMount();
-    else animUnmount();
+    // SVG 侧的多帧形式由「SVG 形式」分段控件控制，这里只服务像素模式的动画板。
     syncGenSwitch();
     persist();
+  });
+  $('svgFormSeg').addEventListener('click', (event) => {
+    const btn = event.target.closest('.seg-btn');
+    if (!btn) return;
+    setSvgForm(btn.dataset.form);
   });
 
   // 三种创作模式共用一个生成锁；GIF 开关独立，不受该锁影响。
@@ -2325,13 +2364,29 @@
       wrap.classList.remove('sealed');
       wrap.title = frozen ? genBlockReason() : '拖动或点击切换';
     }
-    $('gifOption').classList.toggle('hidden', S.genMode !== 'quick' && S.genMode !== 'pixel');
-    // 播放设置与 GIF 开关同一可见条件：只有会产出动图/像素动画时才需要它
-    $('animSettings')?.classList.toggle('hidden', S.genMode !== 'quick' && S.genMode !== 'pixel');
+    // 快速模式用「SVG 形式」，像素模式保留自己的「GIF 动图」开关。
+    $('svgFormField')?.classList.toggle('hidden', S.genMode !== 'quick');
+    $('gifOption')?.classList.toggle('hidden', S.genMode !== 'pixel');
+    // 生成帧率只服务会产出多帧画面的场景：快速模式的多帧形式与像素动画。
+    const animated = S.genMode === 'pixel' ? !!S.settings?.agent?.gif : gifActive();
+    $('animSettings')?.classList.toggle('hidden', !animated);
     $('gifEnabled').checked = !!S.settings?.agent?.gif;
+    syncSvgFormSeg();
     paintAnimSettingLabels();
     renderGenHint();
     syncAnimBar();
+  }
+
+  // syncSvgFormSeg 把当前 SVG 形式画到分段控件上。
+  function syncSvgFormSeg() {
+    const seg = $('svgFormSeg');
+    if (!seg) return;
+    const cur = svgForm();
+    seg.querySelectorAll('.seg-btn').forEach((btn) => {
+      const on = btn.dataset.form === cur;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
   }
 
   function renderGenHint() {
@@ -2585,44 +2640,90 @@
   // 时间轴读取画布上按 data-frame 分组的帧：每帧一张缩略卡片，支持
   // 删除 / 复制 / 重绘；生成前把当前帧数注入提示词，模型能读到时间轴
   // 的完整状态；「重绘」以该帧为焦点发起一轮编辑。
-  function gifFrameSVG(root, keep) {
-    const doc = root.ownerDocument;
-    const clone = doc.importNode(root, true);
-    const groups = Array.from(clone.querySelectorAll('[data-frame]')).sort((a, b) => {
-      const x = parseFloat(a.getAttribute('data-frame')) || 0;
-      const y = parseFloat(b.getAttribute('data-frame')) || 0;
-      return x - y;
-    });
+  // frameSvgText 造一份「只有第 idx 帧可见」的完整 SVG 文本。
+  //
+  // 关键点：必须序列化克隆后的根元素本身，不能只取 clone.innerHTML ——
+  // 根上的 fill / style / class / 命名空间一旦丢掉，缩略图就会变成透明或全黑，
+  // 这正是之前帧卡片缩略图显示不正常的原因。
+  function frameSvgText(root, idx) {
+    if (!root) return '';
+    const clone = root.ownerDocument.importNode(root, true);
+    const groups = animGroups(clone);
     groups.forEach((g, i) => {
-      g.style.setProperty('display', g === keep ? 'inline' : 'none', 'important');
+      g.style.setProperty('display', i === idx ? 'inline' : 'none', 'important');
       g.style.setProperty('opacity', '1', 'important');
       g.style.setProperty('visibility', 'visible', 'important');
-      if (g === keep) g.setAttribute('data-frame', String(i));
     });
     const size = root.getAttribute('viewBox') || '0 0 512 512';
-    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + size.replace(/^[^\s]+/, '0 0') + '">' + clone.innerHTML + '</svg>';
+    clone.setAttribute('viewBox', size.replace(/^[^\s]+/, '0 0'));
+    clone.removeAttribute('width');
+    clone.removeAttribute('height');
+    if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    if (!clone.getAttribute('xmlns:xlink')) clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
+    return new XMLSerializer().serializeToString(clone);
   }
 
   function gifFrameThumb(root, group) {
     try {
-      const text = gifFrameSVG(root, group);
-      return 'data:image/svg+xml,' + encodeURIComponent(text);
+      const groups = animGroups(root);
+      const idx = groups.indexOf(group);
+      if (idx < 0) return '';
+      return 'data:image/svg+xml,' + encodeURIComponent(frameSvgText(root, idx));
     } catch (e) { return ''; }
   }
 
-  function gifApplySVG(text) {
-    // 时间轴编辑直接改 DOM 后回填画布，走同一套 setSVG 通道。
+  // gifApplySVG 把时间轴编辑后的画面回填画布。
+  //
+  // setSVG 会走 animOnSVG 把当前帧重置到 0，所以这里显式保留调用方期望的帧，
+  // 否则删帧、复制、拖动排序之后画面总是跳回第一帧。
+  function gifApplySVG(text, keepIndex) {
+    const want = Number.isFinite(keepIndex) ? keepIndex : S.anim.index;
+    const wasPlaying = S.anim.playing;
     setSVG(text, 'silent');
+    if (!gifActive()) return;
+    const root = animRoot();
+    const total = animGroups(root).length;
+    if (total < 1) return;
+    S.anim.index = clamp(want, 0, total - 1);
+    animStop();
+    animShowFrame(root, S.anim.index);
+    if (wasPlaying) animPlay();
+    else syncAnimBar();
+  }
+
+  // gifMoveFrame 把第 from 帧移到第 to 帧的位置：拖动排序的唯一实现。
+  function gifMoveFrame(from, to) {
+    const root = animRoot();
+    const groups = animGroups(root);
+    const n = groups.length;
+    if (!root || n < 2) return;
+    if (!Number.isFinite(from) || !Number.isFinite(to) || from === to) return;
+    if (from < 0 || to < 0 || from >= n || to >= n) return;
+    const moved = groups[from];
+    const anchor = groups[to];
+    const parent = anchor.parentNode;
+    if (!parent) return;
+    if (from < to) parent.insertBefore(moved, anchor.nextSibling);
+    else parent.insertBefore(moved, anchor);
+    gifRenumber(root);
+    gifApplySVG(gifSerialize(), to);
   }
 
   function gifRenumber(root) {
     animGroups(root).forEach((g, i) => g.setAttribute('data-frame', String(i)));
   }
 
+  // gifSerialize 把当前画布存回源码。
+  //
+  // 序列化前先还原播放器临时加上的 display/opacity：否则「只显示当前帧」的内联
+  // 样式会被写进源码，重开工程时其它帧一直是隐藏的，时间轴看起来像只剩一帧。
   function gifSerialize() {
     const root = animRoot();
     if (!root) return '';
-    return new XMLSerializer().serializeToString(root);
+    animShowAll(root);
+    const text = new XMLSerializer().serializeToString(root);
+    if (S.anim.source === 'frames') animShowFrame(root, S.anim.index);
+    return text;
   }
 
   // 造一张帧卡片（缩略图 + 序号 + 三个操作）
@@ -2632,7 +2733,8 @@
     card.dataset.frameIndex = String(i);
     card.tabIndex = 0;
     card.setAttribute('role', 'button');
-    card.title = '第 ' + (i + 1) + ' 帧 · 点击预览';
+    card.draggable = true;
+    card.title = '第 ' + (i + 1) + ' 帧 · 点击预览 · 拖动可排序';
     const img = document.createElement('img');
     img.className = 'gif-frame-thumb';
     img.alt = '第 ' + (i + 1) + ' 帧';
@@ -2680,7 +2782,7 @@
     const bar = $('gifTimeline');
     const track = $('gifTimelineTrack');
     if (!bar || !track) return;
-    const on = S.genMode === 'quick' && gifActive();
+    const on = gifActive();
     bar.classList.toggle('hidden', !on);
     if (!on) {
       if (gifTimelineRS.count !== -1) {
@@ -2763,6 +2865,52 @@
     }
     syncAnimBar();
   });
+  // 拖动排序：卡片可拖，落到另一张卡片上即交换位置。
+  // 只在 drop 时改 DOM 并重编号，拖动过程中只做高亮，避免中途重排抖动。
+  let gifDragFrom = -1;
+  const gifTrack = $('gifTimelineTrack');
+  gifTrack.addEventListener('dragstart', (event) => {
+    const card = event.target.closest('.gif-frame');
+    if (!card) return;
+    gifDragFrom = parseInt(card.dataset.frameIndex, 10);
+    card.classList.add('dragging');
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      // Firefox 必须写入数据，否则不触发后续拖放事件。
+      try { event.dataTransfer.setData('text/plain', card.dataset.frameIndex); } catch (e) { /* 忽略 */ }
+    }
+  });
+  gifTrack.addEventListener('dragover', (event) => {
+    const card = event.target.closest('.gif-frame');
+    if (!card) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    gifTrack.querySelectorAll('.gif-frame.drop-target').forEach((n) => {
+      if (n !== card) n.classList.remove('drop-target');
+    });
+    if (parseInt(card.dataset.frameIndex, 10) !== gifDragFrom) card.classList.add('drop-target');
+  });
+  gifTrack.addEventListener('dragleave', (event) => {
+    const card = event.target.closest('.gif-frame');
+    if (card) card.classList.remove('drop-target');
+  });
+  gifTrack.addEventListener('drop', (event) => {
+    const card = event.target.closest('.gif-frame');
+    if (!card) return;
+    event.preventDefault();
+    const to = parseInt(card.dataset.frameIndex, 10);
+    card.classList.remove('drop-target');
+    const from = gifDragFrom;
+    gifDragFrom = -1;
+    gifTrack.querySelectorAll('.gif-frame').forEach((n) => n.classList.remove('dragging', 'drop-target'));
+    if (!Number.isFinite(from) || !Number.isFinite(to) || from === to) return;
+    gifMoveFrame(from, to);
+  });
+  gifTrack.addEventListener('dragend', () => {
+    gifDragFrom = -1;
+    gifTrack.querySelectorAll('.gif-frame').forEach((n) => n.classList.remove('dragging', 'drop-target'));
+  });
+
   $('gifTimelineTrack').addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     const card = event.target.closest('.gif-frame');
@@ -3787,7 +3935,7 @@
     if (pixelRun) Object.assign(body, pixel.requestFields(), { pixelDraftMode: pixelMode });
     else Object.assign(body, {
       images: S.images.map((i) => ({ mime: i.mime, data: i.data })),
-      canvas: S.canvas, genMode: S.genMode, multiStep: S.genMode === 'layers', gif: gifActive(),
+      canvas: S.canvas, genMode: S.genMode, multiStep: S.genMode === 'layers', frames: gifActive(),
     });
 
     let rejectedBeforeStream = false;
@@ -3991,10 +4139,60 @@
     });
     return lines;
   }
+  // ── 代码视图：多帧形式下可切换查看单帧 ──────────────────
+  //
+  // S.svg 始终是整幅源码；S.codeFrame 只是「代码视图正在看哪一帧」的视图状态，
+  // -1 表示整幅。选单帧时把该帧单独序列化出来看，复制按钮复制的也是同一份文本。
+  function codeFrameList() {
+    if (!gifActive()) return [];
+    const root = animRoot();
+    return root ? animGroups(root) : [];
+  }
+
+  function codeRaw() {
+    const list = codeFrameList();
+    if (!list.length) {
+      S.codeFrame = -1;
+      return S.svg || '';
+    }
+    if (!Number.isFinite(S.codeFrame) || S.codeFrame < 0 || S.codeFrame >= list.length) S.codeFrame = -1;
+    if (S.codeFrame < 0) return S.svg || '';
+    return frameSvgText(animRoot(), S.codeFrame);
+  }
+
+  // syncCodeFrameSelect 重建帧下拉：整幅 + 每一帧，并跟上当前选择。
+  function syncCodeFrameSelect() {
+    const sel = $('codeFrame');
+    if (!sel) return;
+    const list = codeFrameList();
+    if (!list.length) {
+      sel.classList.add('hidden');
+      sel.innerHTML = '';
+      S.codeFrame = -1;
+      return;
+    }
+    sel.classList.remove('hidden');
+    const want = String(S.codeFrame);
+    sel.innerHTML = '';
+    const all = document.createElement('option');
+    all.value = '-1';
+    all.textContent = '整幅代码';
+    sel.appendChild(all);
+    list.forEach((g, i) => {
+      const o = document.createElement('option');
+      o.value = String(i);
+      o.textContent = '第 ' + (i + 1) + ' 帧';
+      sel.appendChild(o);
+    });
+    sel.value = want;
+    if (sel.value !== want) sel.value = '-1';
+  }
+
   function renderCode() {
     const box = $('codeView');
     if (!box) return;
-    const raw = S.svg || '';
+    syncCodeFrameSelect();
+    const raw = codeRaw();
     const lines = raw ? formatSVG(raw) : [];
     S.codeLines = lines;
     box.innerHTML = '';
@@ -4064,10 +4262,16 @@
     S.folds.clear();
     renderCode();
   });
+  $('codeFrame').addEventListener('change', () => {
+    S.codeFrame = parseInt($('codeFrame').value, 10);
+    if (!Number.isFinite(S.codeFrame)) S.codeFrame = -1;
+    renderCode();
+  });
   $('btnCopyCode').addEventListener('click', async () => {
-    if (!S.svg) { toast('画布还是空的', true); return; }
+    const text = codeRaw();
+    if (!text) { toast('画布还是空的', true); return; }
     try {
-      await navigator.clipboard.writeText(S.svg);
+      await navigator.clipboard.writeText(text);
       toast('SVG 代码已复制');
     } catch (e) {
       toast('复制失败：' + e.message, true);
