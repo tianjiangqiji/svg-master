@@ -7,3 +7,6 @@
 *.exe binary
 *.png binary
 *.gif binary
+# 图标资源（ico 每机器重新生成前是入库产物，标记为二进制）
+*.ico binary
+

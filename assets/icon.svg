@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="SVG Master">
+  <defs>
+    <linearGradient id="bg" x1="0.12" y1="0" x2="0.88" y2="1">
+      <stop offset="0" stop-color="#22344f"/>
+      <stop offset="0.55" stop-color="#101a2b"/>
+      <stop offset="1" stop-color="#06090f"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.24" cy="0.1" r="0.85">
+      <stop offset="0" stop-color="#7fb2ff" stop-opacity="0.34"/>
+      <stop offset="0.5" stop-color="#7fb2ff" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#7fb2ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="curve" x1="0.05" y1="0.95" x2="0.95" y2="0.05">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="0.42" stop-color="#7c8cff"/>
+      <stop offset="0.72" stop-color="#a855f7"/>
+      <stop offset="1" stop-color="#f472b6"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="116" fill="url(#glow)"/>
+  <rect x="3" y="3" width="506" height="506" rx="113" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="6"/>
+
+  <path d="M110 384 C 268 384 156 128 400 128"
+        fill="none" stroke="#000000" stroke-opacity="0.40" stroke-width="72"
+        stroke-linecap="round" transform="translate(0 12)"/>
+  <path d="M110 384 C 268 384 156 128 400 128"
+        fill="none" stroke="url(#curve)" stroke-width="66"
+        stroke-linecap="round" stroke-linejoin="round"/>
+
+  <g stroke="#0b1220" stroke-width="8">
+    <rect x="66" y="340" width="88" height="88" rx="18" fill="#22d3ee" transform="rotate(-45 110 384)"/>
+    <rect x="356" y="84" width="88" height="88" rx="18" fill="#f472b6" transform="rotate(-45 400 128)"/>
+  </g>
+  <g fill="#ffffff">
+    <circle cx="110" cy="384" r="15"/>
+    <circle cx="400" cy="128" r="15"/>
+  </g>
+</svg>

@@ -1,7 +1,12 @@
 @echo off
 rem ============================================================
-rem  SVG Master - portable (green) build script
+rem  SVG Master - one-click portable build
 rem  Output: dist\svg-master\  (svg-master.exe + data\ + docs)
+rem
+rem  Pipeline:
+rem    [2] tools\winres : icon.svg -> icon.ico -> rsrc_windows_amd64.syso
+rem    [4] go build     : links that .syso, so the exe carries the icon
+rem
 rem  NOTE: keep this file pure ASCII. cmd.exe parses .bat with the
 rem  OEM codepage, so UTF-8 Chinese text here would corrupt parsing.
 rem ============================================================
@@ -12,32 +17,44 @@ set APPNAME=svg-master
 set OUTDIR=dist\%APPNAME%
 set LDFLAGS=-s -w -H windowsgui
 set CGO_ENABLED=0
+set GOFLAGS=-mod=mod
 
 echo.
-echo [1/5] Cleaning previous output ...
-rem NOTE: keep this line ASCII - delete only exe and docs, KEEP data\ (user config + session SVGs)
-if exist "%OUTDIR%\svg-master.exe" del /q "%OUTDIR%\svg-master.exe" 2>nul
-if exist "%OUTDIR%\svg-master.exe~" del /q "%OUTDIR%\svg-master.exe~" 2>nul
+echo [1/6] Preparing output folder ...
+rem NOTE: keep this block ASCII - delete only exe and docs, KEEP data\
+if exist "%OUTDIR%\%APPNAME%.exe" (
+    del /q "%OUTDIR%\%APPNAME%.exe" 2>nul
+    if exist "%OUTDIR%\%APPNAME%.exe" (
+        echo   [ERROR] cannot remove %OUTDIR%\%APPNAME%.exe
+        echo           close the running %APPNAME%.exe first, then retry.
+        exit /b 1
+    )
+)
+if exist "%OUTDIR%\%APPNAME%.exe~" del /q "%OUTDIR%\%APPNAME%.exe~" 2>nul
 if exist "%OUTDIR%\README.md" del /q "%OUTDIR%\README.md" 2>nul
 if exist "%OUTDIR%\README-FIRST.txt" del /q "%OUTDIR%\README-FIRST.txt" 2>nul
 if not exist "%OUTDIR%" mkdir "%OUTDIR%" 2>nul
 if not exist "%OUTDIR%\data" mkdir "%OUTDIR%\data" 2>nul
 if errorlevel 1 goto :fail
 
-echo [2/5] Resolving modules ...
-set GOFLAGS=-mod=mod
+echo [2/6] Building icon resource ...
+rem Idempotent: re-renders only when assets\icon.svg is newer than the ico.
+go run ./tools/winres
+if errorlevel 1 goto :fail
+
+echo [3/6] Resolving modules ...
 go mod tidy
 if errorlevel 1 echo   [warn] go mod tidy failed, continuing
 
-echo [3/5] Building %APPNAME%.exe ...
+echo [4/6] Building %APPNAME%.exe ...
 go build -trimpath -ldflags "%LDFLAGS%" -o "%OUTDIR%\%APPNAME%.exe" .
 if errorlevel 1 goto :fail
 
-echo [4/5] Copying extra files ...
+echo [5/6] Copying extra files ...
 if exist "README.md" copy /y "README.md" "%OUTDIR%\README.md" >nul 2>&1
 if exist "README-FIRST.txt" copy /y "README-FIRST.txt" "%OUTDIR%\README-FIRST.txt" >nul 2>&1
 
-echo [5/5] Verifying ...
+echo [6/6] Verifying ...
 if not exist "%OUTDIR%\%APPNAME%.exe" goto :fail
 for %%F in ("%OUTDIR%\%APPNAME%.exe") do set SIZE=%%~zF
 

@@ -19,6 +19,9 @@
 build.bat
 ```
 
+脚本先把 `assets/icon.svg` 编译成图标资源再链接进 exe，产物自带应用图标；
+素材没变时会自动跳过渲染，连浏览器都不用开。
+
 产物在 `dist\svg-master\`：
 
 ```
@@ -254,7 +257,12 @@ SVG Master 为每个供应商维护独立的登录，不自动使用其他 Codex
 ```
 svg-master/
 ├─ main.go                     入口与命令行参数
-├─ build.bat / build.sh        绿色版打包
+├─ build.bat                   一键打包（图标资源 → go build → 复制说明）
+├─ AGENTS.md                   给 AI 代理与贡献者的操作约定（改完必须编译 exe）
+├─ assets/
+│  ├─ icon.svg                 应用图标源文件（改图标只改这个）
+│  └─ icon.ico                 多尺寸图标，入库供无浏览器环境兜底
+├─ tools/winres/               SVG → ICO → .syso 的图标编译工具
 ├─ INTERFACES.md               内部接口契约
 ├─ internal/
 │  ├─ app/                     进程装配、WebView2 窗口 / 浏览器降级
