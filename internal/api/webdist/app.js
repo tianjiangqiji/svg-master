@@ -2487,6 +2487,9 @@
   // unpauseAnimations()。导出 GIF：把每一帧序列化成独立 SVG → <img> → canvas
   // → GIFEncoder（gif.js，零依赖）。
   const ANIM_TAGS = 'animate, animateTransform, animateMotion, animateColor, set';
+  // SMIL 导出采样率：代码动画没有「帧」的概念，用户也不设帧率，
+  // 导出 GIF 时按这个固定值沿时间轴平移取样（12 fps 对短动画够顺滑）。
+  const SMIL_EXPORT_FPS = 12;
 
   function animRoot() {
     const host = $('svgHost');
@@ -2592,8 +2595,12 @@
     }
     animAnalyze();
     const a = S.anim;
+    // 代码动画没有「帧」：SMIL 的时间轴由 dur 自己走，用户不需要设帧率，
+    // 所以工具条上只留播放/暂停与位置，展示帧率整项隐藏。
+    const inCode = S.genMode === 'quick' && svgForm() === 'code';
+    $('animFpsField')?.classList.toggle('hidden', inCode);
     const fps = $('animFps');
-    if (fps) {
+    if (fps && !inCode) {
       if (a.fps > 30) a.fps = 30;
       if (String(fps.value) !== String(a.fps)) fps.value = String(a.fps);
       if ($('animFpsLabel')) $('animFpsLabel').textContent = String(a.fps);
@@ -3115,8 +3122,9 @@
       const source = a.source;
       const frames = a.frames;
       const size = animTargetSize();
-      // 导出帧率取画布工具条上的展示帧率（也就是输出帧率），范围 1..30。
-      const fps = clamp(a.fps, 1, 30);
+      // 导出帧率取画布工具条上的展示帧率（也就是输出帧率），范围 1..30；
+      // 代码动画没有帧率概念，SMIL 按固定采样率平移时间轴。
+      const fps = source === 'smil' ? SMIL_EXPORT_FPS : clamp(a.fps, 1, 30);
       const delayCs = Math.max(2, Math.round(100 / fps));
       const enc = new window.GIFEncoder(size.w, size.h, { loop: 0 });
       let made = 0;
