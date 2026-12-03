@@ -65,8 +65,10 @@ func (e *Engine) pixelUserMessage(prompt string, input PixelInput, info PixelCan
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
 		switch {
-		case info.Mode == pixelAnimMode:
+		case info.Mode == pixelAnimMode && input.GIF:
 			prompt = "参考当前帧和工程素材，绘制循环像素动画。"
+		case info.Mode == pixelAnimMode:
+			prompt = "参考当前帧和工程素材，绘制像素画。"
 		case input.DraftMode == "quantize":
 			prompt = "在当前采样底稿上精修，整理色块、边缘和适合分层的部分。"
 		case input.MainImage != nil:
@@ -80,15 +82,23 @@ func (e *Engine) pixelUserMessage(prompt string, input PixelInput, info PixelCan
 	addText("[用户指令]\n" + prompt)
 	addText(fmt.Sprintf("当前画布尺寸：%d×%d。", info.Width, info.Height))
 	if info.Mode == pixelAnimMode {
-		addText(fmt.Sprintf("当前编辑帧 %s，共 %d 帧，帧率 %d fps。", info.ActiveFrame, len(info.Frames), info.FPS))
+		if input.GIF {
+			addText(fmt.Sprintf("当前编辑帧 %s，共 %d 帧，帧率 %d fps。", info.ActiveFrame, len(info.Frames), info.FPS))
+		} else {
+			// 未开启 GIF：只报当前帧位置，不提帧率，避免把模型往动画节奏上带。
+			addText(fmt.Sprintf("当前编辑帧 %s（画布共有 %d 帧）；本轮只修改这一帧。", info.ActiveFrame, len(info.Frames)))
+		}
 	}
 	if info.Width > 512 || info.Height > 512 {
 		addText("高分辨率画布优先用 rect、polygon、ellipse、flood_fill 或 dither_rect 铺色。总览会缩放，细节请用 crop 分区检查，并用不超过 128×128 的 blit 局部修整。")
 	}
 	if input.DraftMode == "quantize" {
-		if info.Mode == pixelAnimMode {
+		switch {
+		case info.Mode == pixelAnimMode && input.GIF:
 			addText("第 0 帧已有主图采样底稿。保留用户修改与构图，用它作为动作序列的基准。")
-		} else {
+		case info.Mode == pixelAnimMode:
+			addText("当前帧已有主图采样底稿。保留用户修改与构图，在现有画面上按要求精修。")
+		default:
 			addText("当前画布已有量化采样底稿。保留用户修改与构图，在现有图层上按要求精修。")
 		}
 	}

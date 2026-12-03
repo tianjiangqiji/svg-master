@@ -1396,13 +1396,22 @@
     if (host._w !== w) { host.style.width = w + 'px'; host._w = w; }
     if (host._h !== h) { host.style.height = h + 'px'; host._h = h; }
   }
-  // 只写 transform + 缩放标签：拖动 / 滚轮每帧只走这里，不碰 width/height
+  // 只写布局尺寸 + 平移：缩放落到 width/height 上（SVG 以 100% 跟随布局尺寸），
+  // 浏览器按最终分辨率矢量重绘 —— 真·无损放大；transform scale 会走合成层位图
+  // 拉伸，放大必糊。拖动 / 滚轮每帧只走这里，rAF 合并写入。
   function applyTransform() {
     const host = $('svgHost');
     if (!host) return;
-    host.style.transform = `translate(${S.panX}px, ${S.panY}px) scale(${S.zoom})`;
+    const fitW = S.fitW || 16, fitH = S.fitH || 16;
+    // 布局尺寸硬顶 16384px：超过后 Chromium 光栅化失败，画面直接空白
+    const eff = Math.min(S.zoom, 16384 / fitW, 16384 / fitH);
+    const w = Math.max(1, Math.round(fitW * eff));
+    const h = Math.max(1, Math.round(fitH * eff));
+    if (host._w !== w) { host.style.width = w + 'px'; host._w = w; }
+    if (host._h !== h) { host.style.height = h + 'px'; host._h = h; }
+    host.style.transform = `translate(${S.panX}px, ${S.panY}px)`;
     const uw = S.stats.w || (S.canvas && S.canvas.width) || 1024;
-    const real = ((S.fitW || 16) * S.zoom / uw) * 100;
+    const real = ((S.fitW || 16) * eff / uw) * 100;
     const label = $('zoomLabel');
     if (label) label.textContent = (real >= 10 ? Math.round(real) : real.toFixed(1)) + '%';
   }
@@ -1415,6 +1424,7 @@
     });
   }
 
+  let wheelZoomTimer = 0;
   // 滚轮缩放：以光标位置为锚点，缩放时保持该点在屏幕上的位置
   scrollEl.addEventListener('wheel', (e) => {
     if (!S.svg) return;
@@ -1424,8 +1434,12 @@
     const cy = e.clientY - rect.top - rect.height / 2;
     const before = S.zoom;
     const factor = Math.exp(-e.deltaY * 0.0016);
-    // SVG 是矢量：放大由浏览器按最终分辨率重新栅格化，不糊——上限放到 64×（相对适应窗口）
+    // SVG 是矢量：缩放写入布局尺寸，浏览器按最终分辨率矢量重绘，无损——上限 64×（相对适应窗口）
     S.zoom = clamp(S.zoom * factor, 0.05, 64);
+    // 缩放期间关掉尺寸过渡：过渡中浏览器按旧尺寸光栅化再拉伸，糊且有拖影
+    scrollEl.classList.add('zooming');
+    clearTimeout(wheelZoomTimer);
+    wheelZoomTimer = setTimeout(() => scrollEl.classList.remove('zooming'), 320);
     const k = S.zoom / before;
     // 平移量按缩放比同步放大，锚点位置不动
     S.panX = cx - (cx - S.panX) * k;
@@ -1728,8 +1742,20 @@
   function fillSegBody(pre, seg) {
     // 错误与工具输出是原始文本（日志、JSON 片段），不走 Markdown，免得吃掉缩进
     if (seg.role === 'err' || seg.role === 'tool') { pre.textContent = seg.text || ''; return; }
+    // 流式增量会反复重建正文 DOM。横向滚动条长在正文里的代码块（.md-pre）上，
+    // 清空 innerHTML 一重建横向位置就归零，用户正拖着的横向滚动条会当场弹回
+    // 原点——生成中的 card 因此「无法左右拖动」。替换前把外层与各代码块的
+    // 横向位置存下来，替换后按序还原；生成完毕不再走这里，位置天然稳定。
+    const outerLeft = pre.scrollLeft;
+    const codeLefts = Array.from(pre.querySelectorAll(':scope .md-pre'));
+    const savedLefts = codeLefts.map((n) => n.scrollLeft);
     pre.innerHTML = '';
     pre.appendChild(renderMarkdown(segVisibleText(seg)));
+    if (outerLeft) pre.scrollLeft = outerLeft;
+    if (savedLefts.some((l) => l > 0)) {
+      const rebuilt = pre.querySelectorAll(':scope .md-pre');
+      savedLefts.forEach((l, i) => { if (l > 0 && rebuilt[i]) rebuilt[i].scrollLeft = l; });
+    }
   }
 
   // 工具卡片右侧的状态徽标：运行中 / 完成 / 失败
@@ -1800,6 +1826,7 @@
     if (seg._pinned === undefined) seg._pinned = true;
     pre.addEventListener('scroll', () => {
       seg._bodyTop = pre.scrollTop;
+      seg._bodyLeft = pre.scrollLeft; // 横向位置也要记：整块重建后一并恢复
       seg._pinned = nearBottom(pre, 8);
     });
     wrap.appendChild(pre);
@@ -1914,6 +1941,7 @@
       box.querySelectorAll(':scope > .fseg-think:not(.folded) > .fseg-body').forEach((b) => {
         const seg = S.flow[Number(b.parentNode.dataset.i)];
         if (seg && seg._bodyTop) b.scrollTop = seg._bodyTop;
+        if (seg && seg._bodyLeft) b.scrollLeft = seg._bodyLeft;
       });
     }
 
@@ -4509,6 +4537,59 @@
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
     addLog('LOG', '已导出 ' + a.download);
+  });
+
+  // ── 导出 PNG（无损放大）─────────────────────────────────
+  // SVG 是矢量：按任意倍率重新渲染都不会糊。普通点击导出原生尺寸，
+  // Alt=2x、Shift=4x、Alt+Shift=8x。倍率越高，放大后的 PNG 细节越完整。
+  $('btnExportPNG').addEventListener('click', async (ev) => {
+    if (!S.svg) { toast('画布还是空的', true); return; }
+    const st = S.stats || {};
+    const w = st.w || (S.canvas && S.canvas.width) || 512;
+    const h = st.h || (S.canvas && S.canvas.height) || 512;
+    const scale = ev.altKey && ev.shiftKey ? 8 : ev.altKey ? 2 : ev.shiftKey ? 4 : 1;
+    const tw = Math.min(16384, Math.max(1, Math.round(w * scale)));
+    const th = Math.min(16384, Math.max(1, Math.round(h * scale)));
+    try {
+      // 自行构造独立 SVG 文本：补 viewBox（缺失时按原尺寸补齐）并把
+      // width/height 写成目标分辨率，<img> 解码出来就是矢量渲染的目标尺寸，
+      // drawImage 一比一落位，保证放大是真·矢量重绘而不是位图拉伸。
+      const doc = new DOMParser().parseFromString(S.svg, 'image/svg+xml');
+      if (doc.querySelector('parsererror')) throw new Error('SVG 解析失败');
+      const root = doc.documentElement;
+      if (!root.getAttribute('viewBox')) {
+        const vw = parseFloat(root.getAttribute('width')) || w;
+        const vh = parseFloat(root.getAttribute('height')) || h;
+        root.setAttribute('viewBox', `0 0 ${vw} ${vh}`);
+      }
+      root.setAttribute('width', String(tw));
+      root.setAttribute('height', String(th));
+      if (!root.getAttribute('xmlns')) root.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      if (!root.getAttribute('xmlns:xlink')) root.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
+      const text = new XMLSerializer().serializeToString(root);
+      const blob = new Blob([text], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      let img;
+      try {
+        img = await new Promise((res, rej) => {
+          const i = new Image();
+          i.onload = () => res(i);
+          i.onerror = () => rej(new Error('SVG 渲染失败'));
+          i.src = url;
+        });
+      } finally { URL.revokeObjectURL(url); }
+      const cv = document.createElement('canvas');
+      cv.width = tw; cv.height = th;
+      cv.getContext('2d').drawImage(img, 0, 0, tw, th);
+      const png = await new Promise((res) => cv.toBlob(res, 'image/png'));
+      if (!png) throw new Error('PNG 编码失败');
+      downloadBlob(png, `svg-${stamp()}-${tw}x${th}.png`);
+      addLog('LOG', `已导出 PNG ${tw}×${th}${scale > 1 ? `（${scale}x 无损放大）` : ''}`);
+      toast(`PNG 已导出（${tw}×${th}）`);
+    } catch (e) {
+      addLog('ERROR', '导出 PNG 失败：' + (e.message || e));
+      toast('导出失败：' + (e.message || e), true);
+    }
   });
   $('pixelSave').addEventListener('click', async () => {
     if (!hasWorkspaceProject() || !pixel.editable) return;

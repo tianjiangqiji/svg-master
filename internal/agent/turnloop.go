@@ -22,6 +22,8 @@ const (
 	defaultMaxModelSteps = config.DefaultMaxSteps
 	// 同一工具连续同错熔断阈值
 	repeatedErrorCallThreshold = 3
+	// validate_svg 连续校验通过却仍未交付的提醒阈值。
+	repeatedValidateThreshold = 3
 	// 重试基础退避
 	retryBaseDelay = 2 * time.Second
 	// 重试最大退避

@@ -298,7 +298,7 @@ func TestEmitSVGInQuickModeKeepsWholeCanvas(t *testing.T) {
 	if br.content["L1"] != "" {
 		t.Fatalf("快速模式不应写图层：%q", br.content["L1"])
 	}
-	specs := toolSpecs(deps)
+	specs := toolSpecs(deps, false)
 	for _, sp := range specs {
 		if sp.Name == ToolCreateLayer {
 			t.Fatal("快速模式不应下发图层工具")

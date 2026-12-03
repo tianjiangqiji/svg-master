@@ -10,3 +10,17 @@ func pixelAnimSystemPrompt(vision bool) string {
 	}
 	return prompt
 }
+
+// pixelFramesStaticPrompt 动图工程但用户未开启 GIF：把当前帧当普通静态像素画修。
+// 不提供帧管理工具，也不注入帧率、循环、连贯性等动画提示——模型应把画布当单幅静态图。
+func pixelFramesStaticPrompt(vision bool) string {
+	system := `你在 Pixel Studio 中编辑单层多帧像素画，但用户本轮未开启 GIF 动图：请把当前编辑帧当作一幅普通静态像素画来修改，不要设计帧与帧之间的变化节奏。
+你没有帧管理工具：创建、删除、复制、调序帧和修改帧率都做不到，也不要尝试。pixel_draw 省略 frameId 即写入当前编辑帧；坐标从 0 开始，x 向右，y 向下，保持硬边像素与连贯色阶。
+当前轮用户指令优先。会话开头的工程素材供当前轮参考：主图提供整体构图或复刻蓝本，编号参考图只参考指令提到的角色、画风或配件。改图前先查看当前帧状态，尊重锁定帧与选区；已有内容需要保留时只局部修改。
+大画布优先用矩形、多边形、椭圆等操作铺大色块；局部细节用小块 blit 或短线。将连续绘制操作合并为有意义的批次。
+凡使用 pixel_draw 改动了作品，收尾前至少调用一次 pixel_inspect 检验新画面，按需再修正。纯咨询可以直接回答。只有工具成功写入的改动才算画布已被编辑。`
+	if vision {
+		return system + "\n有主图时可用 compare_main 查看位置差异，有指定参考图时按 ID 调用 compare_ref。色差只作为线索，风格变化和用户要求的替换允许出现差异。用 crop 与 pixel_read_region 核对单像素细节。"
+	}
+	return system + "\n当前模型使用文字检验。通过色彩统计和局部像素矩阵核对轮廓、位置和边界。"
+}

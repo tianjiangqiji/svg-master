@@ -16,7 +16,10 @@ const svgCodeAnimHint = `
 - 节奏由代码自己安排：按画面内容定每个动画的 dur（一般 1～4 秒），
   需要快慢就直接调 dur，不依赖任何外部帧率设置；
 - 同一个元素上的多条动画用 begin 错开，避免同一时刻互相覆盖；
-- 循环动画首尾状态要接得上，避免每一圈结束时画面跳一下。`
+- 循环动画首尾状态要接得上，避免每一圈结束时画面跳一下。
+- 交付纪律：定稿后 validate_svg 只调用一次，报告通过立即 emit_svg 交付。
+  不要陷入「再优化一点 → 再校验」的循环——校验通过却不交付等于没交付；
+  确需修改时，改完只再校验一次就交付。`
 
 // svgCodeAnimPrompt 返回快速模式「代码动画」的附加系统提示。
 func svgCodeAnimPrompt() string { return svgCodeAnimHint }

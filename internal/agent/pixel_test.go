@@ -177,9 +177,72 @@ func TestPixelAnimationToolsAndInspectionAfterLastChange(t *testing.T) {
 	base := &pixelTestBridge{}
 	deps := testDeps(fake, nil)
 	deps.Pixel = animationTestBridge{base}
-	_, err := New(deps).Run(context.Background(), Task{Prompt: "制作动画"})
+	_, err := New(deps).Run(context.Background(), Task{Prompt: "制作动画", Pixel: &PixelInput{GIF: true}})
 	if err == nil || !strings.Contains(err.Error(), "未完成自检") || base.inspect.FrameID != "F1" {
 		t.Fatalf("final frame mutation must be followed by inspection, got %+v and %v", base.inspect, err)
+	}
+}
+
+// TestPixelAnimProjectWithoutGIFShrinksToolsAndBlocksFrameOps 动图工程未勾选 GIF：
+// 工具清单收缩为「只绘当前帧」，凭空调用帧管理工具也被硬门控拦下。
+func TestPixelAnimProjectWithoutGIFShrinksToolsAndBlocksFrameOps(t *testing.T) {
+	deps := testDeps(&fakeClient{}, nil)
+	deps.Pixel = animationTestBridge{&pixelTestBridge{}}
+	seen := make(map[string]bool)
+	for _, spec := range toolSpecs(deps, false) {
+		seen[spec.Name] = true
+		if !json.Valid(spec.Parameters) {
+			t.Fatalf("%s schema is invalid JSON", spec.Name)
+		}
+	}
+	if seen[ToolPixelAnimInfo] || seen[ToolPixelFrameOp] || seen[ToolPixelCreateLayer] {
+		t.Fatalf("GIF-off anim project must not offer frame or layer management: %v", seen)
+	}
+	if !seen[ToolPixelDraw] || !seen[ToolPixelInspect] || !seen[ToolPixelCanvasInfo] {
+		t.Fatalf("GIF-off anim project lost current-frame tools: %v", seen)
+	}
+	engine := New(deps)
+	for name, args := range map[string]string{
+		ToolPixelFrameOp:  `{"action":"create"}`,
+		ToolPixelAnimInfo: `{}`,
+	} {
+		out := engine.runTool(context.Background(), llm.ToolCall{Name: name, Arguments: json.RawMessage(args)}, PixelInput{})
+		if !out.IsError || !strings.Contains(out.Content, "未开启 GIF") {
+			t.Fatalf("%s must be gated without GIF, got %+v", name, out)
+		}
+	}
+}
+
+// TestPixelAnimProjectWithoutGIFStaysStatic 动图工程未勾选 GIF 的完整轮次：
+// 系统提示走静态帧版，不出现动画节奏 / GIF 交付提示，也不下发帧管理工具与帧率提示。
+func TestPixelAnimProjectWithoutGIFStaysStatic(t *testing.T) {
+	fake := &fakeClient{steps: []fakeStep{
+		toolStep("draw", ToolPixelDraw, map[string]any{"ops": []pixel.DrawOp{{Op: "clear", Color: "#112233"}}}),
+		toolStep("inspect", ToolPixelInspect, pixel.InspectOpts{Mode: "composite"}),
+		textStep("完成。"),
+	}}
+	recorder := &recordingClient{inner: fake}
+	deps := testDeps(fake, nil)
+	deps.Client, deps.Pixel = recorder, animationTestBridge{&pixelTestBridge{}}
+	if _, err := New(deps).Run(context.Background(), Task{Prompt: "修改当前帧", Pixel: &PixelInput{}}); err != nil {
+		t.Fatal(err)
+	}
+	req := recorder.requests[0]
+	if !strings.Contains(req.System, "未开启 GIF") {
+		t.Fatalf("GIF-off anim round should use the static-frames system prompt: %q", req.System)
+	}
+	for _, banned := range []string{"pixel_frame_op", "filmstrip", "循环播放", "生成帧率", "动作序列"} {
+		if strings.Contains(req.System, banned) {
+			t.Fatalf("GIF-off anim system prompt leaked %q: %q", banned, req.System)
+		}
+	}
+	for _, spec := range req.Tools {
+		if spec.Name == ToolPixelAnimInfo || spec.Name == ToolPixelFrameOp {
+			t.Fatalf("GIF-off anim round offered %s", spec.Name)
+		}
+	}
+	if last := req.Messages[len(req.Messages)-1]; strings.Contains(last.Text(), "帧率") {
+		t.Fatalf("GIF-off anim round appended a playback note: %q", last.Text())
 	}
 }
 

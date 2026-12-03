@@ -459,7 +459,8 @@ func (s *Server) preparePixelChat(ctx context.Context, p *project.Project, field
 		} else {
 			return nil, nil, prompt, errors.New("请输入绘画指令或添加图片")
 		}
-		if meta.Anim != nil {
+		// 未开启 GIF 时保持静态默认指令：不得把「制作循环像素动画」塞给模型。
+		if meta.Anim != nil && fields.PixelGif {
 			prompt = "请参考当前帧与工程素材，制作循环像素动画。"
 		}
 	}

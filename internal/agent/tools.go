@@ -53,8 +53,9 @@ func emitSVGSpec(layers bool) llm.ToolSpec {
 	return llm.ToolSpec{Name: ToolEmitSVG, Description: desc, Parameters: raw}
 }
 
-// toolSpecs 暴露给模型的工具清单。
-func toolSpecs(deps Deps) []llm.ToolSpec {
+// toolSpecs 暴露给模型的工具清单。pixelGIF 是像素画本轮的 GIF 开关：
+// 动图工程未开启 GIF 时只下发「只绘当前帧」的收缩工具集，不给帧管理能力。
+func toolSpecs(deps Deps, pixelGIF bool) []llm.ToolSpec {
 	layers := layerToolsEnabled(deps)
 	specs := []llm.ToolSpec{
 		{
@@ -136,13 +137,21 @@ func toolSpecs(deps Deps) []llm.ToolSpec {
 	}
 
 	if deps.Pixel != nil {
-		return append(pixelToolSpecs(deps.Pixel.CanvasInfo().Mode == pixelAnimMode), specs...)
+		mode := pixelToolsStatic
+		if deps.Pixel.CanvasInfo().Mode == pixelAnimMode {
+			if pixelGIF {
+				mode = pixelToolsAnim
+			} else {
+				mode = pixelToolsFrames
+			}
+		}
+		return append(pixelToolSpecsFor(mode), specs...)
 	}
 	specs = append([]llm.ToolSpec{
 		emitSVGSpec(layers),
 		{
 			Name:        ToolValidateSVG,
-			Description: "校验 SVG 结构并返回报告（不修改画布）。用于交付前自检。",
+			Description: "校验 SVG 结构并返回报告（不修改画布）。仅交付前自检用：报告通过后立即调用交付工具，不要反复校验。",
 			Parameters: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -223,14 +232,14 @@ func (e *Engine) runTool(ctx context.Context, call llm.ToolCall, input PixelInpu
 	if isLayerTool(call.Name) {
 		return e.runLayerTool(call)
 	}
-	return toolOutcome{Content: fmt.Sprintf("未知工具 %q，可用工具：%s", call.Name, strings.Join(toolNames(e.deps), ", ")), IsError: true}
+	return toolOutcome{Content: fmt.Sprintf("未知工具 %q，可用工具：%s", call.Name, strings.Join(toolNames(e.deps, input.GIF), ", ")), IsError: true}
 }
 
-// toolNames 可用工具名拼接（用于错误提示）。
-func toolNames(deps Deps) []string {
+// toolNames 可用工具名拼接（用于错误提示）。pixelGIF 含义与 toolSpecs 相同。
+func toolNames(deps Deps, pixelGIF bool) []string {
 	if deps.Pixel != nil {
 		var names []string
-		for _, spec := range toolSpecs(deps) {
+		for _, spec := range toolSpecs(deps, pixelGIF) {
 			names = append(names, spec.Name)
 		}
 		return names
@@ -395,7 +404,17 @@ func (e *Engine) toolValidateSVG(raw json.RawMessage) toolOutcome {
 	if err != nil {
 		return toolOutcome{Content: fmt.Sprintf("报告序列化失败：%v", err), IsError: true}
 	}
-	return toolOutcome{Content: string(out)}
+	content := string(out)
+	if rep.OK {
+		// 校验通过却继续打转是最常见的死循环：模型反复 validate_svg 而
+		// 迟迟不交付。报告里直接给出下一步动作，按模式给对交付通道。
+		if layerToolsEnabled(e.deps) {
+			content += "\n校验通过。请立即把内容写入图层（create_layer / edit_layer）完成交付；确需整层重画才用 emit_svg。"
+		} else {
+			content += "\n校验通过。请立即调用 emit_svg 交付这份 SVG；除非用户提出修改，不要再调用校验工具。"
+		}
+	}
+	return toolOutcome{Content: content}
 }
 
 // ---- 压缩相关 ----

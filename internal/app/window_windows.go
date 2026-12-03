@@ -46,6 +46,10 @@ func runWindow(opts Options, url string, onClose func()) error {
 			Title:  opts.AppName + " · SVG 生成器",
 			Width:  uint(winW),
 			Height: uint(winH),
+			// 窗口类注册时的图标。不设的话 go-webview2 退回系统默认
+			// 的白纸图标（LoadImage 32512），标题栏左上角就是空白。
+			// 1 是 .syso 里 RT_GROUP_ICON 的资源 ID，由 tools/winres 写入。
+			IconId: 1,
 			Center: true,
 		},
 	})
@@ -54,6 +58,10 @@ func runWindow(opts Options, url string, onClose func()) error {
 	}
 	defer w.Destroy()
 	w.SetSize(winW, winH, webview.HintNone)
+	// 窗口类里的图标句柄是按 32px 大尺寸加载的，标题栏左上角的 16px
+	// 小图标是缩出来的，边缘发糊。按系统小图标尺寸重新加载，用
+	// WM_SETICON 精确指定，左上角直接命中 ICO 里的 16px 原图。
+	setWindowIcons(uintptr(w.Window()))
 
 	// 用户点窗口关闭时：先问前端要不要保存，再决定关不关。
 	// go-webview2 的 wndproc 收到 WM_CLOSE 直接 DestroyWindow，前端来不及弹窗，
@@ -63,6 +71,60 @@ func runWindow(opts Options, url string, onClose func()) error {
 	w.Navigate(url)
 	w.Run()
 	return nil
+}
+
+// ── 窗口图标 ────────────────────────────────────────────
+
+// groupIconID 是 .syso 里 RT_GROUP_ICON 的资源 ID，tools/winres 固定写成 1。
+const groupIconID = 1
+
+var (
+	kernel32DLL     = syscall.NewLazyDLL("kernel32.dll")
+	procLoadImage   = user32DLL.NewProc("LoadImageW")
+	procSendMessage = user32DLL.NewProc("SendMessageW")
+)
+
+// setWindowIcons 按系统图标尺寸给窗口设置大/小两个图标。
+//
+// go-webview2 注册窗口类时把同一个按 LR_DEFAULTSIZE(32px) 加载的句柄
+// 同时塞进 HIcon 和 HIconSm，标题栏左上角的 16px 小图标是缩出来的。
+// 这里按 GetSystemMetrics 给出的实际尺寸分别取图：LoadImage 对图标组
+// 自动挑选最接近的成员，ICO 里有 16/24/32px，高缩放下也命中原图。
+// 两个句柄都带 LR_SHARED，由系统按资源+尺寸缓存，无需 DestroyIcon。
+func setWindowIcons(hwnd uintptr) {
+	if hwnd == 0 {
+		return
+	}
+	mod, _, _ := kernel32DLL.NewProc("GetModuleHandleW").Call(0)
+	if mod == 0 {
+		return
+	}
+	user32 := user32DLL
+	getMetrics := func(idx uintptr) uintptr {
+		r, _, _ := user32.NewProc("GetSystemMetrics").Call(idx)
+		return r
+	}
+	load := func(cx, cy uintptr) uintptr {
+		const (
+			imageIcon = 1     // IMAGE_ICON
+			lrShared  = 0x8000 // LR_SHARED
+		)
+		h, _, _ := procLoadImage.Call(mod, groupIconID, imageIcon, cx, cy, lrShared)
+		return h
+	}
+	const (
+		wmSetIcon  = 0x0080
+		iconBig    = 0
+		iconSmall  = 1
+		smcxicon   = 32  // SM_CXICON
+		smcyicon   = 33  // SM_CYICON
+		smcxsmicon = 49  // SM_CXSMICON
+		smcySmicon = 50  // SM_CYSMICON
+	)
+	small := load(getMetrics(smcxsmicon), getMetrics(smcySmicon))
+	big := load(getMetrics(smcxicon), getMetrics(smcyicon))
+	_, _, _ = procSendMessage.Call(hwnd, wmSetIcon, iconSmall, small)
+	_, _, _ = procSendMessage.Call(hwnd, wmSetIcon, iconBig, big)
 }
 
 // ── 关窗询问 ────────────────────────────────────────────

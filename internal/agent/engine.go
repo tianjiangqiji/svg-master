@@ -266,15 +266,15 @@ func (e *Engine) run(ctx context.Context, t Task) (Stats, error) {
 			return Stats{}, errors.New("请先在像素画布上创建选区")
 		}
 		system = pixelSystemPrompt(e.deps.Vision)
-		if info.Mode == pixelAnimMode {
-			system = pixelAnimSystemPrompt(e.deps.Vision)
-		}
-		if pixelInput.GIF {
-			if info.Mode == pixelAnimMode {
-				system += pixelGifAnimPrompt()
-			} else {
-				system += pixelGifStaticPrompt()
-			}
+		switch {
+		case info.Mode == pixelAnimMode && pixelInput.GIF:
+			system = pixelAnimSystemPrompt(e.deps.Vision) + pixelGifAnimPrompt()
+		case info.Mode == pixelAnimMode:
+			// 动图工程但本轮未开启 GIF：按静态图对待——换掉动图系统提示，
+			// 不注入任何动画节奏 / GIF 交付提示；工具清单也随之收缩（见 toolSpecs）。
+			system = pixelFramesStaticPrompt(e.deps.Vision)
+		case pixelInput.GIF:
+			system += pixelGifStaticPrompt()
 		}
 		if extra := strings.TrimSpace(t.System); extra != "" {
 			system += "\n\n" + extra
@@ -300,7 +300,11 @@ func (e *Engine) run(ctx context.Context, t Task) (Stats, error) {
 		}
 		// 左栏生成帧率随本轮用户消息下发（不进 system）：system 在整个会话内保持不变，
 		// 拖动帧率滑块不会打掉 system + 历史的提示缓存。
-		user.Blocks = append(user.Blocks, llm.Block{Type: llm.BlockText, Text: playbackNote(e.deps.Settings, true)})
+		// 只有真的要按帧率设计动画（动图工程 + 本轮开启 GIF）才下发；
+		// 未开启 GIF 的像素轮次不得注入任何动画相关提示。
+		if pixelInput.GIF && info.Mode == pixelAnimMode {
+			user.Blocks = append(user.Blocks, llm.Block{Type: llm.BlockText, Text: playbackNote(e.deps.Settings, true)})
+		}
 		msgs = []llm.Message{user}
 	} else {
 		system = buildSystemPrompt(canvas)
@@ -340,7 +344,7 @@ func (e *Engine) run(ctx context.Context, t Task) (Stats, error) {
 	}
 
 	maxSteps := config.NormalizeMaxSteps(e.deps.Settings.MaxSteps)
-	specs := toolSpecs(e.deps)
+	specs := toolSpecs(e.deps, pixelInput.GIF)
 	comp := e.impl.compressor()
 	currentUser := len(t.History)
 	keepToolImages := 0
@@ -359,6 +363,7 @@ func (e *Engine) run(ctx context.Context, t Task) (Stats, error) {
 	completed := false
 	pixelChanged, pixelInspected := false, false
 	breaker := newBreaker()
+	validateStreak := 0 // validate_svg 连续校验通过却未交付的防打转计数
 
 	for modelSteps < maxSteps {
 		if err := runCtx.Err(); err != nil {
@@ -522,6 +527,20 @@ func (e *Engine) run(ctx context.Context, t Task) (Stats, error) {
 			}
 			breaker.record(call, oc)
 			toolMsg.Blocks = append(toolMsg.Blocks, toolResultBlock(call, oc))
+			// 校验防打转：validate_svg 连续通过却迟迟不交付时，向模型注入
+			// 系统提示强行纠偏（熔断器只拦「连续报错」，拦不住「连续成功」）。
+			if call.Name == ToolValidateSVG && !oc.IsError {
+				validateStreak++
+			} else {
+				validateStreak = 0
+			}
+			if validateStreak >= repeatedValidateThreshold {
+				toolMsg.Blocks = append(toolMsg.Blocks, llm.Block{
+					Type: llm.BlockText,
+					Text: fmt.Sprintf("系统提示：validate_svg 已连续 %d 次校验通过但尚未交付。请立即调用交付工具完成本次任务，不要再调用校验工具。", validateStreak),
+				})
+				validateStreak = 0 // 注入后清零，下次再打转重新计数
+			}
 		}
 		if len(toolMsg.Blocks) > 0 {
 			msgs = append(msgs, toolMsg)

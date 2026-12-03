@@ -379,7 +379,7 @@ func TestPixelAnimationChatFramesAndCheckpoints(t *testing.T) {
 	first := snap.Pixel.Anim.ActiveFrameID
 	stream := call("POST", "/api/chat", pixelTestVersion(snap, map[string]any{
 		"engine": "pixel", "pixelMode": "anim", "pixelDraftMode": "prompt", "prompt": "制作像素动画",
-		"session": "pixel", "runId": "animation",
+		"pixelGif": true, "session": "pixel", "runId": "animation",
 	}), 200)
 	if !bytes.Contains(stream, []byte(`"kind":"done"`)) || !bytes.Contains(stream, []byte(`"frameId":"`+first+`"`)) {
 		t.Fatalf("animation stream did not finish or update the addressed frame: %.1600s", stream)

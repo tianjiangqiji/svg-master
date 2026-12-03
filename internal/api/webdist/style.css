@@ -675,13 +675,15 @@ input[type=range].slider:focus-visible,
 .canvas-scroll.grabbing .svg-host{pointer-events:none}
 /* 拖动期间：只允许 transform 变化，禁用所有过渡，避免每帧重排 */
 .canvas-scroll.dragging .svg-host{transition:none !important;will-change:transform}
+/* 滚轮缩放期间：缩放落到布局尺寸上（浏览器按最终分辨率矢量重绘），
+   过渡会让浏览器按旧尺寸纹理拉伸出现糊影，必须关掉 */
+.canvas-scroll.zooming .svg-host{transition:none !important}
 .svg-host{
   display:flex;align-items:center;justify-content:center;
   box-shadow:0 0 0 1px var(--border),0 4px 18px var(--shadow);
   border-radius:2px;background:var(--svg-bg);flex:0 0 auto;
   min-width:40px;min-height:40px;
   transform-origin:0 0;
-  will-change:transform;
   position:relative;
   transition:width 140ms var(--ease),height 140ms var(--ease),box-shadow 180ms var(--ease);
 }

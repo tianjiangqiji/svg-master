@@ -22,7 +22,31 @@ const (
 	ToolPixelFrameOp     = "pixel_frame_op"
 )
 
+// pixelToolMode 像素工具的下发形态。
+//
+//	static — 静态多层工程：图层定位工具；
+//	anim   — 动图工程且本轮开启 GIF：帧定位 + 帧管理工具，inspect 含 onion/filmstrip；
+//	frames — 动图工程但未开启 GIF：只保留帧定位的绘制与检验工具，
+//	         不下发 pixel_anim_info / pixel_frame_op，inspect 也不提供 onion/filmstrip，
+//	         模型既无法建帧，也无法从工具描述里读到任何动画提示。
+type pixelToolMode int
+
+const (
+	pixelToolsStatic pixelToolMode = iota
+	pixelToolsAnim
+	pixelToolsFrames
+)
+
+// pixelToolSpecs 按 animated 选择 static / anim 形态（历史兼容入口，测试仍按布尔调用）。
 func pixelToolSpecs(animated bool) []llm.ToolSpec {
+	if animated {
+		return pixelToolSpecsFor(pixelToolsAnim)
+	}
+	return pixelToolSpecsFor(pixelToolsStatic)
+}
+
+func pixelToolSpecsFor(mode pixelToolMode) []llm.ToolSpec {
+	animated := mode != pixelToolsStatic
 	target := `"layerId":{"type":"string"}`
 	drawTarget, readTarget := "图层", "图层"
 	inspectModes := `"composite","layer","crop","compare_main","compare_ref"`
@@ -30,8 +54,15 @@ func pixelToolSpecs(animated bool) []llm.ToolSpec {
 	if animated {
 		target = `"frameId":{"type":"string","description":"省略时使用当前帧"}`
 		drawTarget, readTarget = "帧", "帧"
-		inspectModes = `"composite","crop","compare_main","compare_ref","onion","filmstrip"`
+		inspectModes = `"composite","crop","compare_main","compare_ref"`
 		inspectFields = target + `,"frameIds":{"type":"array","maxItems":8,"items":{"type":"string"}},`
+		if mode == pixelToolsAnim {
+			inspectModes = `"composite","crop","compare_main","compare_ref","onion","filmstrip"`
+		}
+	}
+	inspectDesc := "自检画布、放大区域，或与主图/指定参考图逐区对照。compare_ref 需传 refId。大图局部检查用 crop。"
+	if mode == pixelToolsAnim {
+		inspectDesc += "动图可用 onion 对齐上一帧、filmstrip 检查多帧连贯性。"
 	}
 	specs := []llm.ToolSpec{
 		{
@@ -93,7 +124,8 @@ func pixelToolSpecs(animated bool) []llm.ToolSpec {
 			},"required":["x","y","w","h"]}`),
 		},
 		{
-			Name: ToolPixelInspect, Description: "自检画布、放大区域，或与主图/指定参考图逐区对照。compare_ref 需传 refId。大图局部检查用 crop。动图可用 onion 对齐上一帧、filmstrip 检查多帧连贯性。",
+			Name:        ToolPixelInspect,
+			Description: inspectDesc,
 			Parameters: json.RawMessage(`{"type":"object","properties":{
 				"mode":{"type":"string","enum":[` + inspectModes + `]},
 				` + inspectFields + `"refId":{"type":"string"},
@@ -105,25 +137,33 @@ func pixelToolSpecs(animated bool) []llm.ToolSpec {
 	if !animated {
 		return specs
 	}
-	animation := []llm.ToolSpec{
-		{
-			Name: ToolPixelAnimInfo, Description: "读取画布、帧率、循环设置、当前帧、帧顺序、选区和工程素材 ID。",
-			Parameters: json.RawMessage(`{"type":"object","properties":{}}`),
-		},
-		{
-			Name: ToolPixelFrameOp, Description: "新建、复制、删除、调序、设置或平移动图帧。duplicate 默认复制当前帧并选中新帧。index 从 1 起。shift 用 dx 和 dy 整帧平移，wrap 开启循环卷动，可传 frameIds 批量处理。",
-			Parameters: json.RawMessage(`{"type":"object","properties":{
-				"action":{"type":"string","enum":["create","duplicate","delete","reorder","set","shift"]},
-				"frameId":{"type":"string"},"sourceFrameId":{"type":"string"},"name":{"type":"string"},
-				"index":{"type":"integer","minimum":1,"maximum":32},"visible":{"type":"boolean"},
-				"delayMult":{"type":"integer","minimum":1,"maximum":8},
-				"dx":{"type":"integer"},"dy":{"type":"integer"},"wrap":{"type":"boolean"},
-				"frameIds":{"type":"array","maxItems":32,"items":{"type":"string"}}
-			},"required":["action"]}`),
-		},
+	animation := []llm.ToolSpec{}
+	if mode == pixelToolsAnim {
+		animation = append(animation,
+			llm.ToolSpec{
+				Name: ToolPixelAnimInfo, Description: "读取画布、帧率、循环设置、当前帧、帧顺序、选区和工程素材 ID。",
+				Parameters: json.RawMessage(`{"type":"object","properties":{}}`),
+			},
+			llm.ToolSpec{
+				Name: ToolPixelFrameOp, Description: "新建、复制、删除、调序、设置或平移动图帧。duplicate 默认复制当前帧并选中新帧。index 从 1 起。shift 用 dx 和 dy 整帧平移，wrap 开启循环卷动，可传 frameIds 批量处理。",
+				Parameters: json.RawMessage(`{"type":"object","properties":{
+					"action":{"type":"string","enum":["create","duplicate","delete","reorder","set","shift"]},
+					"frameId":{"type":"string"},"sourceFrameId":{"type":"string"},"name":{"type":"string"},
+					"index":{"type":"integer","minimum":1,"maximum":32},"visible":{"type":"boolean"},
+					"delayMult":{"type":"integer","minimum":1,"maximum":8},
+					"dx":{"type":"integer"},"dy":{"type":"integer"},"wrap":{"type":"boolean"},
+					"frameIds":{"type":"array","maxItems":32,"items":{"type":"string"}}
+				},"required":["action"]}`),
+			},
+		)
 	}
 	for _, spec := range specs {
 		switch spec.Name {
+		case ToolPixelCanvasInfo:
+			// frames 形态没有 pixel_anim_info，保留 pixel_canvas_info 充当画布读取入口。
+			if mode == pixelToolsFrames {
+				animation = append(animation, spec)
+			}
 		case ToolPixelPalette, ToolPixelDraw, ToolPixelReadRegion, ToolPixelInspect:
 			animation = append(animation, spec)
 		}
@@ -143,6 +183,10 @@ func (e *Engine) runPixelTool(call llm.ToolCall, args json.RawMessage, input Pix
 	bridge := e.deps.Pixel
 	switch call.Name {
 	case ToolPixelAnimInfo, ToolPixelFrameOp:
+		if !input.GIF {
+			// 未开启 GIF 的像素轮次不下发帧管理工具，模型凭空调用也在此拦下。
+			return toolOutcome{Content: "用户未开启 GIF 动图：本轮只编辑当前帧，帧管理与帧信息不可用。", IsError: true}
+		}
 		if bridge.CanvasInfo().Mode != pixelAnimMode {
 			return toolOutcome{Content: "当前工程为静态多层模式。", IsError: true}
 		}
